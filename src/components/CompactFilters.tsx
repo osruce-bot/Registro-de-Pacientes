@@ -25,7 +25,10 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
   };
 
   const getCascadingOptions = (
-    filterKey: Exclude<keyof FilterState, "searchTerm" | "selectedSector" | "fechaIngresoDesde" | "fechaIngresoHasta">,
+    filterKey: Exclude<
+      keyof FilterState,
+      "searchTerm" | "selectedEstado" | "selectedSector" | "fechaIngresoDesde" | "fechaIngresoHasta"
+    >,
     idField: keyof Paciente,
     labelField: keyof Paciente,
     lookupType: LookupType
@@ -148,6 +151,7 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
   const isAnyFilterActive = useMemo(() => {
     return (
       filters.searchTerm.trim() !== "" ||
+      filters.selectedEstado !== "Todos" ||
       filters.selectedSector !== "Todos" ||
       filters.selectedPjs !== "Todos" ||
       filters.selectedCiudad !== "Todos" ||
@@ -166,6 +170,7 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
   // Count active advanced filters
   const advancedFiltersCount = useMemo(() => {
     let count = 0;
+    if (filters.selectedEstado !== "Todos") count++;
     if (filters.selectedPjs !== "Todos") count++;
     if (filters.selectedCiudad !== "Todos") count++;
     if (filters.selectedMedico !== "Todos") count++;
@@ -268,7 +273,7 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-            <span>Filtros Catálogos</span>
+            <span>Filtros</span>
             {advancedFiltersCount > 0 && (
               <span className="bg-emerald-600 text-white text-[9px] px-1.5 py-0.5 rounded-full font-bold ml-1 animate-pulse">
                 {advancedFiltersCount}
@@ -381,9 +386,24 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
         )}
       </div>
 
-      {/* Advanced Collapsible filters (9 custom dropdowns in compact mode) */}
+      {/* Advanced Collapsible filters (Estado + 9 catalog dropdowns) */}
       {isExpanded && (
-        <div className="mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2 animate-fade-in">
+        <div className="mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2 animate-fade-in">
+          {/* Estado */}
+          <div>
+            <select
+              value={filters.selectedEstado}
+              onChange={(e) => updateKey("selectedEstado", e.target.value as FilterState["selectedEstado"])}
+              aria-label="Filtrar por estado de paciente"
+              id="filter-estado-select"
+              className="w-full text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] h-7.5 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer font-medium"
+            >
+              <option value="Todos">Estado: Todos</option>
+              <option value="Activos">Activos</option>
+              <option value="Dados de baja">Dados de baja</option>
+            </select>
+          </div>
+
           {/* PJS */}
           <div>
             <select

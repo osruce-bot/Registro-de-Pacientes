@@ -136,6 +136,7 @@ export const LOOKUPS_CONFIG: Record<LookupType, LookupConfig> = {
 
 export interface FilterState {
   searchTerm: string;
+  selectedEstado: "Todos" | "Activos" | "Dados de baja";
   selectedSector: "Todos" | "Público" | "Privado";
   selectedPjs: string;
   selectedCiudad: string;
@@ -152,6 +153,7 @@ export interface FilterState {
 
 export const INITIAL_FILTERS: FilterState = {
   searchTerm: "",
+  selectedEstado: "Todos",
   selectedSector: "Todos",
   selectedPjs: "Todos",
   selectedCiudad: "Todos",
@@ -284,6 +286,10 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
       (p.ciudadLabel && p.ciudadLabel.toLowerCase().includes(query)) ||
       (p.medicoLabel && p.medicoLabel.toLowerCase().includes(query));
 
+    const matchEstado =
+      filters.selectedEstado === "Todos" ||
+      (filters.selectedEstado === "Activos" ? isPacienteActivo(p) : !isPacienteActivo(p));
+
     const matchSector = filters.selectedSector === "Todos" || p.sector === filters.selectedSector;
 
     let matchFechaIngreso = true;
@@ -303,6 +309,7 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
 
     return (
       matchSearch &&
+      matchEstado &&
       matchSector &&
       matchFechaIngreso &&
       matchPjs(p) &&

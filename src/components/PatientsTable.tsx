@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef } from "react";
-import { Paciente, LookupItem, LookupType, FilterState, getFilteredPacientes, isPacienteActivo } from "../types";
+import { Paciente, LookupItem, LookupType, FilterState, getFilteredPacientes } from "../types";
 import CompactFilters from "./CompactFilters";
 import { decryptText, encryptText } from "../encryptUtils";
 import { 
@@ -14,14 +14,18 @@ import {
   Check, 
   X,
   FileSpreadsheet,
+  FileText,
+  Loader2,
   ChevronRight,
   Info,
   Database,
   ShieldAlert,
   CheckCircle2
 } from "lucide-react";
-import { jsPDF } from "jspdf";
 import SearchableSelect from "./SearchableSelect";
+import { buildPatientReportData } from "../utils/patientReportEngine";
+import { generatePatientExcelReport } from "../utils/excelReportGenerator";
+import { generatePatientPdfReport } from "../utils/pdfReportGenerator";
 
 type EditFieldKey =
   | "pjsId"
@@ -283,8 +287,8 @@ export default function PatientsTable({
   const editFechaIngresoRef = useRef<HTMLInputElement>(null);
   const editFechaBajaRef = useRef<HTMLInputElement>(null);
 
-  // Patient status filter (defaults to showing only active patients)
-  const [statusFilter, setStatusFilter] = useState<"activos" | "bajas">("activos");
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const clearEditFieldError = (field: EditFieldKey) => {
     setEditFieldErrors((prev) => {
@@ -351,27 +355,21 @@ export default function PatientsTable({
   const activeIndicaciones = useMemo(() => sortLookupList((lookups.indicaciones || []).filter(i => i.status === "activo")), [lookups]);
   const activeDosis = useMemo(() => sortLookupList((lookups.dosis || []).filter(d => d.status === "activo")), [lookups]);
 
-  // Patients in the currently selected status
-  const statusFilteredPacientes = useMemo(() => {
-    return pacientes.filter((p) => (statusFilter === "activos" ? isPacienteActivo(p) : !isPacienteActivo(p)));
-  }, [pacientes, statusFilter]);
-
-  const statusTotalCount = statusFilteredPacientes.length;
-
-  // Apply search, catalog filters, and status filter
+  // Apply search, estado, date range, and cascading catalog filters
   const filteredPacientes = useMemo(() => {
-    return getFilteredPacientes(statusFilteredPacientes, filters)
+    return getFilteredPacientes(pacientes, filters)
       .sort((a, b) => {
         const timeA = parseDateToTime(a.fechaIngreso, a.createdAt);
         const timeB = parseDateToTime(b.fechaIngreso, b.createdAt);
         return timeB - timeA;
       });
-  }, [statusFilteredPacientes, filters]);
+  }, [pacientes, filters]);
 
   // Check if any filter is active
   const isAnyFilterActive = useMemo(() => {
     return (
       filters.searchTerm.trim() !== "" ||
+      filters.selectedEstado !== "Todos" ||
       filters.selectedSector !== "Todos" ||
       filters.selectedPjs !== "Todos" ||
       filters.selectedCiudad !== "Todos" ||
@@ -532,270 +530,57 @@ export default function PatientsTable({
   };
 
   /**
-   * Compact, Lightweight Porter A4 Executive Summary Report generator
+   * Native multi-page A4 Landscape PDF report generator
+   * Powered by the exact same patientReportEngine data as the Excel workbook.
    */
   const handleGeneratePDF = () => {
-    const doc = new jsPDF({
-      orientation: "portrait",
-      unit: "mm",
-      format: "a4" // 210 x 297 mm
-    });
-
-    const total = filteredPacientes.length;
-    const activosList = filteredPacientes.filter(p => p.status !== "inactive" && (!p.fechaBaja || p.fechaBaja.trim() === "" || p.fechaBaja.trim().toLowerCase() === "no tiene"));
-    const activos = activosList.length;
-    const bajas = total - activos;
-    const rateActivos = total > 0 ? Math.round((activos / total) * 100) : 0;
-    const rateBajas = total > 0 ? Math.round((bajas / total) * 100) : 0;
-
-    const publicoCount = activosList.filter(p => p.sector === "Público").length;
-    const privadoCount = activosList.filter(p => p.sector === "Privado").length;
-    const pubRate = activos > 0 ? Math.round((publicoCount / activos) * 100) : 0;
-    const privRate = activos > 0 ? Math.round((privadoCount / activos) * 100) : 0;
-
-    // Helper to extract top distributions
-    const getTopItems = (fieldId: keyof Paciente, type: LookupType, max = 5) => {
-      const counts: Record<string, number> = {};
-      const lookupList = lookups[type] || [];
-      
-      activosList.forEach(p => {
-        const val = p[fieldId] as string;
-        if (val && val !== "Todos") {
-          counts[val] = (counts[val] || 0) + 1;
-        }
+    setExportError(null);
+    try {
+      const report = buildPatientReportData({
+        filteredPacientes,
+        filters,
+        lookups,
       });
-
-      return Object.entries(counts)
-        .map(([id, count]) => {
-          const lItem = lookupList.find(item => item.id === id);
-          const name = lItem ? (lItem.apellido ? `${lItem.nombre} ${lItem.apellido}` : lItem.nombre) : id;
-          return { name, count };
-        })
-        .sort((a, b) => b.count - a.count)
-        .slice(0, max);
-    };
-
-    const topCiudades = getTopItems("ciudadId", "ciudades", 10);
-    const topMedicos = getTopItems("medicoId", "medicos", 10);
-    const topAseguradoras = getTopItems("aseguradoraId", "aseguradoras", 10);
-    const topIndicaciones = getTopItems("indicacionId", "indicaciones", 10);
-    const topCanales = getTopItems("distribuidorId", "distribuidores", 5);
-
-    // Helpers to draw tables & cards
-    const PRIMARY_COLOR = [15, 23, 42]; // Slate 900
-    const ACCENT_COLOR = [238, 183, 9]; // AstraZeneca Yellow
-
-    // 1. Header Banner
-    doc.setFillColor(PRIMARY_COLOR[0], PRIMARY_COLOR[1], PRIMARY_COLOR[2]);
-    doc.rect(12, 10, 186, 20, "F");
-
-    doc.setFillColor(ACCENT_COLOR[0], ACCENT_COLOR[1], ACCENT_COLOR[2]);
-    doc.rect(12, 30, 186, 1.2, "F");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10.5);
-    doc.setTextColor(255, 255, 255);
-    doc.text("REPORTE EJECUTIVO - REGISTRO DE PACIENTES", 17, 17);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    doc.text("AstraZeneca Perú — Medicamentos de Alta Especialidad", 17, 23);
-
-    doc.setFontSize(7);
-    doc.text(`Ficha: ${new Date().toLocaleDateString()}`, 160, 17);
-    doc.text("Página 1 de 1 (Resumen)", 160, 23);
-
-    // 2. Filter Summary Card
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.rect(12, 34, 186, 11, "FD");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.5);
-    doc.setTextColor(51, 65, 85);
-    doc.text("FILTROS ACTIVOS DE SELECCIÓN:", 16, 38);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    const pjsName = filters.selectedPjs === "Todos" ? "Todos" : getSelectedLabel("pjs", filters.selectedPjs);
-    const ciudadName = filters.selectedCiudad === "Todos" ? "Todas" : getSelectedLabel("ciudades", filters.selectedCiudad);
-    const medicoName = filters.selectedMedico === "Todos" ? "Todos" : getSelectedLabel("medicos", filters.selectedMedico);
-    const aseguradoraName = filters.selectedAseguradora === "Todos" ? "Todas" : getSelectedLabel("aseguradoras", filters.selectedAseguradora);
-
-    doc.text(`Sector: ${filters.selectedSector}  |  PJS: ${pjsName.slice(0, 32)}  |  Ciudad: ${ciudadName.slice(0, 32)}`, 16, 42);
-    doc.text(`Médico: ${medicoName.slice(0, 35)}  |  Aseguradora: ${aseguradoraName.slice(0, 35)}`, 110, 42);
-
-    // 3. KPI Cards Group
-    const cards = [
-      { title: "PACIENTES ACTIVOS", value: `${activos}`, pct: `${rateActivos}%`, desc: "En tratamiento actual", bg: [236, 253, 245], border: [16, 185, 129], text: [6, 95, 70] },
-      { title: "RETIRADOS / BAJAS", value: `${bajas}`, pct: `${rateBajas}%`, desc: "Suspensiones registradas", bg: [254, 242, 242], border: [239, 68, 68], text: [153, 27, 27] },
-      { title: "TOTAL REGISTRADOS", value: `${total}`, pct: "100%", desc: "Población total calificada", bg: [248, 250, 252], border: [203, 213, 225], text: [15, 23, 42] }
-    ];
-
-    cards.forEach((card, idx) => {
-      const cardX = 12 + idx * 63;
-      const cardY = 48;
-      const cardW = 60;
-      const cardH = 15;
-
-      doc.setFillColor(card.bg[0], card.bg[1], card.bg[2]);
-      doc.setDrawColor(card.border[0], card.border[1], card.border[2]);
-      doc.rect(cardX, cardY, cardW, cardH, "FD");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(6);
-      doc.setTextColor(100, 116, 139);
-      doc.text(card.title, cardX + 4, cardY + 4);
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9.5);
-      doc.setTextColor(card.text[0], card.text[1], card.text[2]);
-      doc.text(card.value, cardX + 4, cardY + 9);
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7);
-      doc.text(card.pct, cardX + cardW - 12, cardY + 9);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(5.5);
-      doc.setTextColor(148, 163, 184);
-      doc.text(card.desc, cardX + 4, cardY + 13);
-    });
-
-    // 4. Sector & Linel Treatment Row
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.rect(12, 66, 186, 10, "FD");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6);
-    doc.setTextColor(15, 23, 42);
-    doc.text("DISTRIBUCIÓN OPERATIVA DE AFILIACIÓN Y LÍNEAS DE TRATAMIENTO:", 16, 70);
-
-    const l1 = activosList.filter(p => !p.lineaTratamiento || p.lineaTratamiento.toLowerCase().includes("1")).length;
-    const l2 = activosList.filter(p => p.lineaTratamiento && p.lineaTratamiento.toLowerCase().includes("2")).length;
-    const l3 = activosList.filter(p => p.lineaTratamiento && p.lineaTratamiento.toLowerCase().includes("3")).length;
-    const lOthers = activos - l1 - l2 - l3;
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6);
-    doc.setTextColor(51, 65, 85);
-    doc.text(`Sector Público: ${publicoCount} (${pubRate}%)  |  Privado: ${privadoCount} (${privRate}%)`, 16, 74);
-    doc.text(`Líneas -> 1ª Línea: ${l1} (${activos > 0 ? Math.round((l1/activos)*100) : 0}%)  |  2ª Línea: ${l2} (${activos > 0 ? Math.round((l2/activos)*100) : 0}%)  |  Otras/Subsiguientes: ${lOthers}`, 110, 74);
-
-    // Helpers to draw tables
-    const drawTable = (x: number, y: number, w: number, title: string, items: { name: string, count: number }[], labelHeaders: [string, string]) => {
-      // Header item
-      doc.setFillColor(15, 23, 42);
-      doc.rect(x, y, w, 4.5, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(6.5);
-      doc.setTextColor(255, 255, 255);
-      doc.text(title, x + 3, y + 3.2);
-
-      // Subheaders table
-      doc.setFillColor(241, 245, 249);
-      doc.rect(x, y + 4.5, w, 4, "F");
-      doc.setTextColor(100, 116, 139);
-      doc.setFontSize(5.5);
-      doc.text(labelHeaders[0], x + 3, y + 7.5);
-      doc.text(labelHeaders[1], x + w - 16, y + 7.5);
-
-      let rowY = y + 8.5;
-      doc.setTextColor(30, 41, 59);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6);
-
-      for (let i = 0; i < 10; i++) {
-        const item = items[i];
-        if (i % 2 === 1) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(x, rowY, w, 3.5, "F");
-        }
-        
-        doc.setDrawColor(241, 245, 249);
-        doc.line(x, rowY + 3.5, x + w, rowY + 3.5);
-
-        const nameLabel = item ? item.name : "—";
-        const countLabel = item ? `${item.count} pac.` : "—";
-
-        doc.text(nameLabel.slice(0, 32), x + 3, rowY + 2.5);
-        doc.text(countLabel, x + w - 16, rowY + 2.5);
-        rowY += 3.5;
-      }
-    };
-
-    // 5. Draw Demographics Row 1 (Cities & Insurers)
-    drawTable(12, 79, 91, "TOP 10 SEDES / CIUDADES", topCiudades, ["CIUDAD / SEDE", "PACIENTES"]);
-    drawTable(107, 79, 91, "TOP 10 COBERTURA DE ASEGURADORAS", topAseguradoras, ["ASEGURADORA S.A.", "POBLACIÓN"]);
-
-    // 6. Draw Demographics Row 2 (Doctors & Indications)
-    drawTable(12, 126, 91, "TOP 10 MÉDICOS TRATANTES", topMedicos, ["ESPECIALISTA", "SOPORTE"]);
-    drawTable(107, 126, 91, "TOP 10 INDICACIONES CLÍNICAS", topIndicaciones, ["DIAGNÓSTICO", "CASOS"]);
-
-    // 7. Channels & Distribution details
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.rect(12, 173, 186, 11, "FD");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6);
-    doc.setTextColor(15, 23, 42);
-    doc.text("DETALLE COOPERATIVO DE CANALES Y DISTRIBUIDORES:", 16, 177);
-
-    const dispensacionesCounts = getTopItems("dispensacionId", "dispensaciones", 3);
-    const dispLabel = dispensacionesCounts.map(d => `${d.name}: ${d.count}`).join("  |  ");
-    const distLabel = topCanales.slice(0, 3).map(d => `${d.name}: ${d.count}`).join("  |  ");
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6);
-    doc.setTextColor(51, 65, 85);
-    doc.text(`Canales de Dispensación Comunes:  ${dispLabel || "No registrados"}`, 16, 181);
-    doc.text(`Distribuidores Clave de Abastecimiento:  ${distLabel || "No registrados" }`, 110, 181);
-
-    // 8. Conclusions Narrative paragraphs
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(15, 23, 42);
-    doc.text("CONCLUSIÓN DEL DIAGNÓSTICO DE LA POBLACIÓN:", 12, 189);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.5);
-    doc.setTextColor(51, 65, 85);
-    
-    const conclusions = [
-      `• La base de datos contiene un total consolidado de ${total} registros de pacientes evaluados según filtros activos de selección.`,
-      `• Actualmente, la tasa de activos asciende al ${rateActivos}% de la población total consultada, consolidando el sector público como el mayor canal`,
-      `  de cobertura con un ${pubRate}% de concentración de mercado activo versus el ${privRate}% cubierto mediante mecanismos de aseguradoras privadas.`,
-      `• La ciudad de ${topCiudades[0] ? topCiudades[0].name : "de mayor concentración"} lidera el volumen nacional de pacientes de alta especialidad coordinados.`,
-      `• Se sugiere estrechar la relación con los distribuidores clave (${topCanales[0] ? topCanales[0].name : "principales"}) con el fin de robustecer el flujo de entrega.`
-    ];
-
-    conclusions.forEach((line, lineIdx) => {
-      doc.text(line, 12, 194 + lineIdx * 3.8);
-    });
-
-    // 9. Verification & signatures footer block
-    doc.setDrawColor(226, 232, 240);
-    doc.line(12, 217, 198, 217);
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6);
-    doc.setTextColor(100, 116, 139);
-    doc.text("Generado por: Auditoría Médica AstraZeneca", 12, 221);
-    doc.text("Sistema de Gestión de Pacientes A4 v2.1 — Confidencial", 132, 221);
-
-    // Save final document
-    const now = new Date();
-    const day = String(now.getDate()).padStart(2, '0');
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const year = now.getFullYear();
-    doc.save(`Reporte Registro de Pacientes ${day}-${month}-${year}.pdf`);
+      generatePatientPdfReport(report);
+    } catch (error) {
+      console.error("Error al generar el informe PDF:", error);
+      setExportError("No se pudo generar el informe PDF. Intente nuevamente.");
+    }
   };
 
-  // Helper for hex colors in jspdf
-  const F_HEX = (hexStr: string) => hexStr;
+  /**
+   * Native multi-sheet Excel (.xlsx) professional report generator
+   * Powered by the exact same patientReportEngine data & formulas.
+   */
+  const handleGenerateExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+    setExportError(null);
+    try {
+      const report = buildPatientReportData({
+        filteredPacientes,
+        filters,
+        lookups,
+      });
+      const xlsxBytes = await generatePatientExcelReport(report);
+      const blob = new Blob([xlsxBytes], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = report.excelFileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error("Error al generar el informe Excel:", error);
+      setExportError("No se pudo generar el informe Excel (.xlsx). Intente nuevamente.");
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
 
   return (
     <div className="space-y-6 animate-fade-in" id="patients-data-explorer-panel">
@@ -882,60 +667,61 @@ export default function PatientsTable({
           </div>
           
           <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end flex-wrap">
-            {/* Filtro de estado: Activos / Dados de baja */}
-            <div
-              role="group"
-              aria-label="Filtro de estado de pacientes"
-              className="inline-flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80"
-              id="patient-status-filter"
+            <button
+              type="button"
+              onClick={handleGeneratePDF}
+              className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+              title="Descargar informe en formato PDF según filtros actuales"
             >
-              <button
-                type="button"
-                onClick={() => setStatusFilter("activos")}
-                aria-pressed={statusFilter === "activos"}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  statusFilter === "activos"
-                    ? "bg-white text-emerald-700 shadow-xs"
-                    : "text-slate-500 hover:text-slate-700"
-                }`}
-              >
-                Activos
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter("bajas")}
-                aria-pressed={statusFilter === "bajas"}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  statusFilter === "bajas"
-                    ? "bg-white text-rose-700 shadow-xs"
-                    : "text-slate-500 hover:text-slate-700"
-                }`}
-              >
-                Dados de baja
-              </button>
-            </div>
+              <FileText className="h-4 w-4 shrink-0" />
+              <span>Descargar informe PDF</span>
+            </button>
 
             <button
-              onClick={handleGeneratePDF}
-              className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Descargar reporte según filtros actuales"
+              type="button"
+              onClick={handleGenerateExcel}
+              disabled={isExportingExcel}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+              title="Descargar informe profesional en formato Excel (.xlsx) según filtros actuales"
             >
-              <Download className="h-4 w-4 text-slate-600" />
-              Descargar Reporte PDF
+              {isExportingExcel ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="h-4 w-4 shrink-0" />
+              )}
+              <span>{isExportingExcel ? "Generando Excel..." : "Descargar informe Excel"}</span>
             </button>
           </div>
         </div>
 
+        {exportError && (
+          <div className="p-2.5 rounded-xl border bg-rose-50 border-rose-200 text-rose-700 text-xs font-medium flex items-center justify-between gap-2">
+            <span>{exportError}</span>
+            <button
+              type="button"
+              onClick={() => setExportError(null)}
+              className="text-rose-600 hover:text-rose-800 p-0.5 cursor-pointer"
+              aria-label="Cerrar aviso"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Reusable compact filters shared with the dashboard */}
-        <CompactFilters pacientes={statusFilteredPacientes} filters={filters} onChange={onFilterChange} lookups={lookups} />
+        <CompactFilters pacientes={pacientes} filters={filters} onChange={onFilterChange} lookups={lookups} />
 
         {/* Filters Summary */}
         <div className="flex items-center justify-between text-[11px] text-slate-400 bg-slate-50 p-2 rounded-lg border border-slate-100">
           <div className="flex items-center gap-1.5">
             <Info className="h-3.5 w-3.5 text-slate-400" />
-            <span>Filtrado clínico activo ({statusFilter === "activos" ? "Activos" : "Dados de baja"})</span>
+            <span>
+              {isAnyFilterActive
+                ? `Filtrado clínico activo (Estado: ${filters.selectedEstado})`
+                : `Mostrando todos los registros (Estado: ${filters.selectedEstado})`}
+            </span>
           </div>
-          <span>Mostrando <strong>{filteredPacientes.length}</strong> de <strong>{statusTotalCount}</strong> registros ({statusFilter === "activos" ? "Activos" : "Dados de baja"})</span>
+          <span>Mostrando <strong>{filteredPacientes.length}</strong> de <strong>{pacientes.length}</strong> registros</span>
         </div>
       </div>
 
