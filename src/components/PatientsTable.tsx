@@ -351,21 +351,22 @@ export default function PatientsTable({
   const activeIndicaciones = useMemo(() => sortLookupList((lookups.indicaciones || []).filter(i => i.status === "activo")), [lookups]);
   const activeDosis = useMemo(() => sortLookupList((lookups.dosis || []).filter(d => d.status === "activo")), [lookups]);
 
-  // Count patients in the currently selected status
-  const statusTotalCount = useMemo(() => {
-    return pacientes.filter((p) => (statusFilter === "activos" ? isPacienteActivo(p) : !isPacienteActivo(p))).length;
+  // Patients in the currently selected status
+  const statusFilteredPacientes = useMemo(() => {
+    return pacientes.filter((p) => (statusFilter === "activos" ? isPacienteActivo(p) : !isPacienteActivo(p)));
   }, [pacientes, statusFilter]);
+
+  const statusTotalCount = statusFilteredPacientes.length;
 
   // Apply search, catalog filters, and status filter
   const filteredPacientes = useMemo(() => {
-    return getFilteredPacientes(pacientes, filters)
-      .filter((p) => (statusFilter === "activos" ? isPacienteActivo(p) : !isPacienteActivo(p)))
+    return getFilteredPacientes(statusFilteredPacientes, filters)
       .sort((a, b) => {
         const timeA = parseDateToTime(a.fechaIngreso, a.createdAt);
         const timeB = parseDateToTime(b.fechaIngreso, b.createdAt);
         return timeB - timeA;
       });
-  }, [pacientes, filters, statusFilter]);
+  }, [statusFilteredPacientes, filters]);
 
   // Check if any filter is active
   const isAnyFilterActive = useMemo(() => {
@@ -924,7 +925,7 @@ export default function PatientsTable({
         </div>
 
         {/* Reusable compact filters shared with the dashboard */}
-        <CompactFilters filters={filters} onChange={onFilterChange} lookups={lookups} />
+        <CompactFilters pacientes={statusFilteredPacientes} filters={filters} onChange={onFilterChange} lookups={lookups} />
 
         {/* Filters Summary */}
         <div className="flex items-center justify-between text-[11px] text-slate-400 bg-slate-50 p-2 rounded-lg border border-slate-100">

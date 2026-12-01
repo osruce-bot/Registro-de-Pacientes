@@ -1,34 +1,147 @@
 import React, { useState, useMemo } from "react";
-import { FilterState, LookupItem, LookupType } from "../types";
+import { FilterState, LookupItem, LookupType, Paciente, getFilteredPacientes } from "../types";
 import { Search, SlidersHorizontal, X, ChevronDown, ChevronUp } from "lucide-react";
 
 interface CompactFiltersProps {
+  pacientes: Paciente[];
   filters: FilterState;
   onChange: (updatedFilters: FilterState) => void;
   lookups: Record<LookupType, LookupItem[]>;
 }
 
-export default function CompactFilters({ filters, onChange, lookups }: CompactFiltersProps) {
+interface FilterOption {
+  value: string;
+  label: string;
+}
+
+export default function CompactFilters({ pacientes, filters, onChange, lookups }: CompactFiltersProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
-  // Helper to sort lookup lists alphabetically
-  const sortLookupList = (arr: LookupItem[] = []) => {
-    return [...arr].sort((a, b) => {
-      const nameA = `${a.nombre} ${a.apellido || ""}`.trim().toLowerCase();
-      const nameB = `${b.nombre} ${b.apellido || ""}`.trim().toLowerCase();
-      return nameA.localeCompare(nameB, "es", { sensitivity: "base" });
-    });
+  const resolveLookupLabel = (type: LookupType, id: string): string => {
+    const found = (lookups[type] || []).find((item) => item.id === id);
+    if (!found) return "";
+    return found.apellido ? `${found.nombre} ${found.apellido}`.trim() : found.nombre.trim();
   };
 
-  const activePjs = useMemo(() => sortLookupList((lookups.pjs || []).filter(p => p.status === "activo")), [lookups]);
-  const activeCiudades = useMemo(() => sortLookupList((lookups.ciudades || []).filter(c => c.status === "activo")), [lookups]);
-  const activeMedicos = useMemo(() => sortLookupList((lookups.medicos || []).filter(m => m.status === "activo")), [lookups]);
-  const activeAseguradoras = useMemo(() => sortLookupList((lookups.aseguradoras || []).filter(a => a.status === "activo")), [lookups]);
-  const activeInstituciones = useMemo(() => sortLookupList((lookups.instituciones || []).filter(i => i.status === "activo")), [lookups]);
-  const activeDispensaciones = useMemo(() => sortLookupList((lookups.dispensaciones || []).filter(d => d.status === "activo")), [lookups]);
-  const activeDistribuidores = useMemo(() => sortLookupList((lookups.distribuidores || []).filter(d => d.status === "activo")), [lookups]);
-  const activeIndicaciones = useMemo(() => sortLookupList((lookups.indicaciones || []).filter(i => i.status === "activo")), [lookups]);
-  const activeDosis = useMemo(() => sortLookupList((lookups.dosis || []).filter(d => d.status === "activo")), [lookups]);
+  const getCascadingOptions = (
+    filterKey: Exclude<keyof FilterState, "searchTerm" | "selectedSector">,
+    idField: keyof Paciente,
+    labelField: keyof Paciente,
+    lookupType: LookupType
+  ): FilterOption[] => {
+    const matchingPacientes = getFilteredPacientes(pacientes, {
+      ...filters,
+      [filterKey]: "Todos",
+    });
+
+    const currentVal = filters[filterKey];
+    const optionsByLabel = new Map<string, FilterOption>();
+
+    matchingPacientes.forEach((p) => {
+      const idVal = String(p[idField] || "").trim();
+      const lookupLabel = idVal ? resolveLookupLabel(lookupType, idVal) : "";
+      const recordLabel = String(p[labelField] || "").trim();
+      const displayLabel = (lookupLabel || recordLabel).trim();
+
+      if (!displayLabel && !idVal) return;
+
+      const value = idVal || `label:${displayLabel.toLowerCase()}`;
+      const label = displayLabel || value;
+      const dedupeKey = label.toLowerCase();
+
+      const existing = optionsByLabel.get(dedupeKey);
+      if (!existing) {
+        optionsByLabel.set(dedupeKey, { value, label });
+      } else if (
+        (currentVal !== "Todos" && value === currentVal) ||
+        (existing.value.startsWith("label:") && !value.startsWith("label:"))
+      ) {
+        optionsByLabel.set(dedupeKey, { value, label });
+      }
+    });
+
+    // Keep active selection visible if currently filtered out by search/status
+    if (currentVal !== "Todos") {
+      const hasCurrent = Array.from(optionsByLabel.values()).some((opt) => opt.value === currentVal);
+      if (!hasCurrent) {
+        let activeLabel = "";
+        if (currentVal.startsWith("label:")) {
+          const sample = pacientes.find(
+            (p) => String(p[labelField] || "").trim().toLowerCase() === currentVal.slice(6)
+          );
+          activeLabel = sample ? String(sample[labelField] || "").trim() : currentVal.slice(6);
+        } else {
+          activeLabel = resolveLookupLabel(lookupType, currentVal);
+          if (!activeLabel) {
+            const sample = pacientes.find((p) => String(p[idField] || "").trim() === currentVal);
+            activeLabel = sample ? String(sample[labelField] || "").trim() : currentVal;
+          }
+        }
+        const finalActiveLabel = activeLabel || currentVal;
+        const dedupeKey = finalActiveLabel.toLowerCase();
+        if (!optionsByLabel.has(dedupeKey)) {
+          optionsByLabel.set(dedupeKey, { value: currentVal, label: finalActiveLabel });
+        }
+      }
+    }
+
+    return Array.from(optionsByLabel.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, "es", { sensitivity: "base", numeric: true })
+    );
+  };
+
+  const sectorOptions = useMemo(() => {
+    const matchingPacientes = getFilteredPacientes(pacientes, {
+      ...filters,
+      selectedSector: "Todos",
+    });
+    const sectors = new Set<string>();
+    matchingPacientes.forEach((p) => {
+      const val = String(p.sector || "").trim();
+      if (val) sectors.add(val);
+    });
+    if (filters.selectedSector !== "Todos" && !sectors.has(filters.selectedSector)) {
+      sectors.add(filters.selectedSector);
+    }
+    return Array.from(sectors).sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+  }, [pacientes, filters]);
+
+  const activePjs = useMemo(
+    () => getCascadingOptions("selectedPjs", "pjsId", "pjsLabel", "pjs"),
+    [pacientes, filters, lookups]
+  );
+  const activeCiudades = useMemo(
+    () => getCascadingOptions("selectedCiudad", "ciudadId", "ciudadLabel", "ciudades"),
+    [pacientes, filters, lookups]
+  );
+  const activeMedicos = useMemo(
+    () => getCascadingOptions("selectedMedico", "medicoId", "medicoLabel", "medicos"),
+    [pacientes, filters, lookups]
+  );
+  const activeAseguradoras = useMemo(
+    () => getCascadingOptions("selectedAseguradora", "aseguradoraId", "aseguradoraLabel", "aseguradoras"),
+    [pacientes, filters, lookups]
+  );
+  const activeInstituciones = useMemo(
+    () => getCascadingOptions("selectedInstitucion", "institucionId", "institucionLabel", "instituciones"),
+    [pacientes, filters, lookups]
+  );
+  const activeDispensaciones = useMemo(
+    () => getCascadingOptions("selectedDispensacion", "dispensacionId", "dispensacionLabel", "dispensaciones"),
+    [pacientes, filters, lookups]
+  );
+  const activeDistribuidores = useMemo(
+    () => getCascadingOptions("selectedDistribuidor", "distribuidorId", "distribuidorLabel", "distribuidores"),
+    [pacientes, filters, lookups]
+  );
+  const activeIndicaciones = useMemo(
+    () => getCascadingOptions("selectedIndicacion", "indicacionId", "indicacionLabel", "indicaciones"),
+    [pacientes, filters, lookups]
+  );
+  const activeDosis = useMemo(
+    () => getCascadingOptions("selectedDosis", "dosisId", "dosisLabel", "dosis"),
+    [pacientes, filters, lookups]
+  );
 
   // Check if any filter is active
   const isAnyFilterActive = useMemo(() => {
@@ -110,8 +223,9 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
               className="w-full text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500 h-8 cursor-pointer font-medium"
             >
               <option value="Todos">Sector: Todos</option>
-              <option value="Público">Público</option>
-              <option value="Privado">Privado</option>
+              {sectorOptions.map((sec) => (
+                <option key={sec} value={sec}>{sec}</option>
+              ))}
             </select>
           </div>
 
@@ -160,7 +274,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">PJS: Todos</option>
               {activePjs.map(p => (
-                <option key={p.id} value={p.id}>{p.nombre} {p.apellido || ""}</option>
+                <option key={p.value} value={p.value}>{p.label}</option>
               ))}
             </select>
           </div>
@@ -174,7 +288,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Ciudad: Todas</option>
               {activeCiudades.map(c => (
-                <option key={c.id} value={c.id}>{c.nombre}</option>
+                <option key={c.value} value={c.value}>{c.label}</option>
               ))}
             </select>
           </div>
@@ -188,7 +302,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Médico: Todos</option>
               {activeMedicos.map(m => (
-                <option key={m.id} value={m.id}>{m.nombre} {m.apellido || ""}</option>
+                <option key={m.value} value={m.value}>{m.label}</option>
               ))}
             </select>
           </div>
@@ -202,7 +316,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Aseguradora: Todas</option>
               {activeAseguradoras.map(a => (
-                <option key={a.id} value={a.id}>{a.nombre}</option>
+                <option key={a.value} value={a.value}>{a.label}</option>
               ))}
             </select>
           </div>
@@ -216,7 +330,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Institución: Todas</option>
               {activeInstituciones.map(i => (
-                <option key={i.id} value={i.id}>{i.nombre}</option>
+                <option key={i.value} value={i.value}>{i.label}</option>
               ))}
             </select>
           </div>
@@ -230,7 +344,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Dispensación: Todas</option>
               {activeDispensaciones.map(d => (
-                <option key={d.id} value={d.id}>{d.nombre}</option>
+                <option key={d.value} value={d.value}>{d.label}</option>
               ))}
             </select>
           </div>
@@ -244,7 +358,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Distribuidor: Todos</option>
               {activeDistribuidores.map(d => (
-                <option key={d.id} value={d.id}>{d.nombre}</option>
+                <option key={d.value} value={d.value}>{d.label}</option>
               ))}
             </select>
           </div>
@@ -258,7 +372,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Indicación: Todas</option>
               {activeIndicaciones.map(i => (
-                <option key={i.id} value={i.id}>{i.nombre}</option>
+                <option key={i.value} value={i.value}>{i.label}</option>
               ))}
             </select>
           </div>
@@ -272,7 +386,7 @@ export default function CompactFilters({ filters, onChange, lookups }: CompactFi
             >
               <option value="Todos">Dosis: Todas</option>
               {activeDosis.map(d => (
-                <option key={d.id} value={d.id}>{d.nombre}</option>
+                <option key={d.value} value={d.value}>{d.label}</option>
               ))}
             </select>
           </div>

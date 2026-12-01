@@ -162,9 +162,59 @@ export const INITIAL_FILTERS: FilterState = {
   selectedDosis: "Todos",
 };
 
+export function getPacienteFilterValue(
+  p: Paciente,
+  idField: keyof Paciente,
+  labelField: keyof Paciente
+): string {
+  const idVal = String(p[idField] || "").trim();
+  if (idVal) return idVal;
+  const labelVal = String(p[labelField] || "").trim();
+  return labelVal ? `label:${labelVal.toLowerCase()}` : "";
+}
+
+function buildFilterMatcher(
+  pacientes: Paciente[],
+  selectedValue: string,
+  idField: keyof Paciente,
+  labelField: keyof Paciente
+): (p: Paciente) => boolean {
+  if (selectedValue === "Todos") {
+    return () => true;
+  }
+
+  let targetNormalizedLabel = "";
+  if (selectedValue.startsWith("label:")) {
+    targetNormalizedLabel = selectedValue.slice(6).trim().toLowerCase();
+  } else {
+    const sample = pacientes.find((p) => String(p[idField] || "").trim() === selectedValue);
+    if (sample) {
+      targetNormalizedLabel = String(sample[labelField] || "").trim().toLowerCase();
+    }
+  }
+
+  return (p: Paciente) => {
+    const pId = String(p[idField] || "").trim();
+    if (pId && pId === selectedValue) return true;
+    const pLabelNorm = String(p[labelField] || "").trim().toLowerCase();
+    if (targetNormalizedLabel && pLabelNorm === targetNormalizedLabel) return true;
+    return false;
+  };
+}
+
 export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState): Paciente[] {
+  const query = filters.searchTerm.toLowerCase().trim();
+  const matchPjs = buildFilterMatcher(pacientes, filters.selectedPjs, "pjsId", "pjsLabel");
+  const matchCiudad = buildFilterMatcher(pacientes, filters.selectedCiudad, "ciudadId", "ciudadLabel");
+  const matchMedico = buildFilterMatcher(pacientes, filters.selectedMedico, "medicoId", "medicoLabel");
+  const matchAseguradora = buildFilterMatcher(pacientes, filters.selectedAseguradora, "aseguradoraId", "aseguradoraLabel");
+  const matchInstitucion = buildFilterMatcher(pacientes, filters.selectedInstitucion, "institucionId", "institucionLabel");
+  const matchDispensacion = buildFilterMatcher(pacientes, filters.selectedDispensacion, "dispensacionId", "dispensacionLabel");
+  const matchDistribuidor = buildFilterMatcher(pacientes, filters.selectedDistribuidor, "distribuidorId", "distribuidorLabel");
+  const matchIndicacion = buildFilterMatcher(pacientes, filters.selectedIndicacion, "indicacionId", "indicacionLabel");
+  const matchDosis = buildFilterMatcher(pacientes, filters.selectedDosis, "dosisId", "dosisLabel");
+
   return pacientes.filter((p) => {
-    const query = filters.searchTerm.toLowerCase().trim();
     const matchSearch = 
       query === "" ||
       p.id.toLowerCase().includes(query) ||
@@ -174,28 +224,19 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
       (p.medicoLabel && p.medicoLabel.toLowerCase().includes(query));
 
     const matchSector = filters.selectedSector === "Todos" || p.sector === filters.selectedSector;
-    const matchPjs = filters.selectedPjs === "Todos" || p.pjsId === filters.selectedPjs;
-    const matchCiudad = filters.selectedCiudad === "Todos" || p.ciudadId === filters.selectedCiudad;
-    const matchMedico = filters.selectedMedico === "Todos" || p.medicoId === filters.selectedMedico;
-    const matchAseguradora = filters.selectedAseguradora === "Todos" || p.aseguradoraId === filters.selectedAseguradora;
-    const matchInstitucion = filters.selectedInstitucion === "Todos" || p.institucionId === filters.selectedInstitucion;
-    const matchDispensacion = filters.selectedDispensacion === "Todos" || p.dispensacionId === filters.selectedDispensacion;
-    const matchDistribuidor = filters.selectedDistribuidor === "Todos" || p.distribuidorId === filters.selectedDistribuidor;
-    const matchIndicacion = filters.selectedIndicacion === "Todos" || p.indicacionId === filters.selectedIndicacion;
-    const matchDosis = filters.selectedDosis === "Todos" || p.dosisId === filters.selectedDosis;
 
     return (
       matchSearch &&
       matchSector &&
-      matchPjs &&
-      matchCiudad &&
-      matchMedico &&
-      matchAseguradora &&
-      matchInstitucion &&
-      matchDispensacion &&
-      matchDistribuidor &&
-      matchIndicacion &&
-      matchDosis
+      matchPjs(p) &&
+      matchCiudad(p) &&
+      matchMedico(p) &&
+      matchAseguradora(p) &&
+      matchInstitucion(p) &&
+      matchDispensacion(p) &&
+      matchDistribuidor(p) &&
+      matchIndicacion(p) &&
+      matchDosis(p)
     );
   });
 }

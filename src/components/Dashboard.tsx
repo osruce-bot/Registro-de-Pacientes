@@ -729,7 +729,7 @@ export default function Dashboard({ pacientes, lookups, filters, onFilterChange 
       </div>
 
       {/* Reusable compact filters shared with the patients grid */}
-      <CompactFilters filters={filters} onChange={onFilterChange} lookups={lookups} />
+      <CompactFilters pacientes={pacientes} filters={filters} onChange={onFilterChange} lookups={lookups} />
 
       {/* KPI Stats Cards Block */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5" id="clinical-kpi-grid">
