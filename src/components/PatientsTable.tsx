@@ -369,17 +369,17 @@ export default function PatientsTable({
   const isAnyFilterActive = useMemo(() => {
     return (
       filters.searchTerm.trim() !== "" ||
-      filters.selectedEstado !== "Todos" ||
-      filters.selectedSector !== "Todos" ||
-      filters.selectedPjs !== "Todos" ||
-      filters.selectedCiudad !== "Todos" ||
-      filters.selectedMedico !== "Todos" ||
-      filters.selectedAseguradora !== "Todos" ||
-      filters.selectedInstitucion !== "Todos" ||
-      filters.selectedDispensacion !== "Todos" ||
-      filters.selectedDistribuidor !== "Todos" ||
-      filters.selectedIndicacion !== "Todos" ||
-      filters.selectedDosis !== "Todos" ||
+      filters.selectedEstado.length > 0 ||
+      filters.selectedSector.length > 0 ||
+      filters.selectedPjs.length > 0 ||
+      filters.selectedCiudad.length > 0 ||
+      filters.selectedMedico.length > 0 ||
+      filters.selectedAseguradora.length > 0 ||
+      filters.selectedInstitucion.length > 0 ||
+      filters.selectedDispensacion.length > 0 ||
+      filters.selectedDistribuidor.length > 0 ||
+      filters.selectedIndicacion.length > 0 ||
+      filters.selectedDosis.length > 0 ||
       filters.fechaIngresoDesde !== "" ||
       filters.fechaIngresoHasta !== ""
     );
@@ -708,20 +708,31 @@ export default function PatientsTable({
           </div>
         )}
 
-        {/* Reusable compact filters shared with the dashboard */}
-        <CompactFilters pacientes={pacientes} filters={filters} onChange={onFilterChange} lookups={lookups} />
+        {/* Integrated permanently visible multi-select filters */}
+        <CompactFilters
+          pacientes={pacientes}
+          filters={filters}
+          onChange={onFilterChange}
+          lookups={lookups}
+          integratedMode
+        />
 
         {/* Filters Summary */}
-        <div className="flex items-center justify-between text-[11px] text-slate-400 bg-slate-50 p-2 rounded-lg border border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 bg-slate-50 p-2 rounded-lg border border-slate-100">
           <div className="flex items-center gap-1.5">
-            <Info className="h-3.5 w-3.5 text-slate-400" />
+            <Info className="h-3.5 w-3.5 text-slate-400 shrink-0" />
             <span>
               {isAnyFilterActive
-                ? `Filtrado clínico activo (Estado: ${filters.selectedEstado})`
-                : `Mostrando todos los registros (Estado: ${filters.selectedEstado})`}
+                ? `Filtrado clínico activo (Estado: ${
+                    filters.selectedEstado.length === 0 ? "Todos" : filters.selectedEstado.join(", ")
+                  })`
+                : "Mostrando todos los registros (Estado: Todos)"}
             </span>
           </div>
-          <span>Mostrando <strong>{filteredPacientes.length}</strong> de <strong>{pacientes.length}</strong> registros</span>
+          <span className="text-slate-600">
+            Mostrando <strong className="text-slate-900">{filteredPacientes.length}</strong> de{" "}
+            <strong className="text-slate-900">{pacientes.length}</strong> registros
+          </span>
         </div>
       </div>
 

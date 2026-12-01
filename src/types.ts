@@ -136,34 +136,34 @@ export const LOOKUPS_CONFIG: Record<LookupType, LookupConfig> = {
 
 export interface FilterState {
   searchTerm: string;
-  selectedEstado: "Todos" | "Activos" | "Dados de baja";
-  selectedSector: "Todos" | "Público" | "Privado";
-  selectedPjs: string;
-  selectedCiudad: string;
-  selectedMedico: string;
-  selectedAseguradora: string;
-  selectedInstitucion: string;
-  selectedDispensacion: string;
-  selectedDistribuidor: string;
-  selectedIndicacion: string;
-  selectedDosis: string;
+  selectedEstado: ("Activos" | "Dados de baja")[];
+  selectedSector: ("Público" | "Privado")[];
+  selectedPjs: string[];
+  selectedCiudad: string[];
+  selectedMedico: string[];
+  selectedAseguradora: string[];
+  selectedInstitucion: string[];
+  selectedDispensacion: string[];
+  selectedDistribuidor: string[];
+  selectedIndicacion: string[];
+  selectedDosis: string[];
   fechaIngresoDesde: string;
   fechaIngresoHasta: string;
 }
 
 export const INITIAL_FILTERS: FilterState = {
   searchTerm: "",
-  selectedEstado: "Todos",
-  selectedSector: "Todos",
-  selectedPjs: "Todos",
-  selectedCiudad: "Todos",
-  selectedMedico: "Todos",
-  selectedAseguradora: "Todos",
-  selectedInstitucion: "Todos",
-  selectedDispensacion: "Todos",
-  selectedDistribuidor: "Todos",
-  selectedIndicacion: "Todos",
-  selectedDosis: "Todos",
+  selectedEstado: [],
+  selectedSector: [],
+  selectedPjs: [],
+  selectedCiudad: [],
+  selectedMedico: [],
+  selectedAseguradora: [],
+  selectedInstitucion: [],
+  selectedDispensacion: [],
+  selectedDistribuidor: [],
+  selectedIndicacion: [],
+  selectedDosis: [],
   fechaIngresoDesde: "",
   fechaIngresoHasta: "",
 };
@@ -235,30 +235,37 @@ export function getPacienteFilterValue(
 
 function buildFilterMatcher(
   pacientes: Paciente[],
-  selectedValue: string,
+  selectedValues: string[],
   idField: keyof Paciente,
   labelField: keyof Paciente
 ): (p: Paciente) => boolean {
-  if (selectedValue === "Todos") {
+  if (!selectedValues || selectedValues.length === 0) {
     return () => true;
   }
 
-  let targetNormalizedLabel = "";
-  if (selectedValue.startsWith("label:")) {
-    targetNormalizedLabel = selectedValue.slice(6).trim().toLowerCase();
-  } else {
-    const sample = pacientes.find((p) => String(p[idField] || "").trim() === selectedValue);
-    if (sample) {
-      targetNormalizedLabel = String(sample[labelField] || "").trim().toLowerCase();
+  const singleMatchers = selectedValues.map((selectedValue) => {
+    let targetNormalizedLabel = "";
+    if (selectedValue.startsWith("label:")) {
+      targetNormalizedLabel = selectedValue.slice(6).trim().toLowerCase();
+    } else {
+      const sample = pacientes.find((p) => String(p[idField] || "").trim() === selectedValue);
+      if (sample) {
+        targetNormalizedLabel = String(sample[labelField] || "").trim().toLowerCase();
+      }
     }
-  }
 
+    return { selectedValue, targetNormalizedLabel };
+  });
+
+  // OR logic within the same filter category
   return (p: Paciente) => {
     const pId = String(p[idField] || "").trim();
-    if (pId && pId === selectedValue) return true;
     const pLabelNorm = String(p[labelField] || "").trim().toLowerCase();
-    if (targetNormalizedLabel && pLabelNorm === targetNormalizedLabel) return true;
-    return false;
+    return singleMatchers.some(({ selectedValue, targetNormalizedLabel }) => {
+      if (pId && pId === selectedValue) return true;
+      if (targetNormalizedLabel && pLabelNorm === targetNormalizedLabel) return true;
+      return false;
+    });
   };
 }
 
@@ -286,11 +293,15 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
       (p.ciudadLabel && p.ciudadLabel.toLowerCase().includes(query)) ||
       (p.medicoLabel && p.medicoLabel.toLowerCase().includes(query));
 
+    // OR logic within selectedEstado
     const matchEstado =
-      filters.selectedEstado === "Todos" ||
-      (filters.selectedEstado === "Activos" ? isPacienteActivo(p) : !isPacienteActivo(p));
+      filters.selectedEstado.length === 0 ||
+      filters.selectedEstado.some((st) => (st === "Activos" ? isPacienteActivo(p) : !isPacienteActivo(p)));
 
-    const matchSector = filters.selectedSector === "Todos" || p.sector === filters.selectedSector;
+    // OR logic within selectedSector
+    const matchSector =
+      filters.selectedSector.length === 0 ||
+      filters.selectedSector.includes(p.sector);
 
     let matchFechaIngreso = true;
     if (desdeYMD || hastaYMD) {
@@ -307,6 +318,7 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
       }
     }
 
+    // AND logic across all different filters
     return (
       matchSearch &&
       matchEstado &&

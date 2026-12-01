@@ -521,12 +521,21 @@ export default function Dashboard({ pacientes, lookups, filters, onFilterChange 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
-    const pjsName = filters.selectedPjs === "Todos" ? "Todos" : getSelectedLabel("pjs", filters.selectedPjs);
-    const ciudadName = filters.selectedCiudad === "Todos" ? "Todas" : getSelectedLabel("ciudades", filters.selectedCiudad);
-    const medicoName = filters.selectedMedico === "Todos" ? "Todos" : getSelectedLabel("medicos", filters.selectedMedico);
-    const aseguradoraName = filters.selectedAseguradora === "Todos" ? "Todas" : getSelectedLabel("aseguradoras", filters.selectedAseguradora);
+    const formatMultiFilterLabel = (type: LookupType, values: string[], allLabel: string) =>
+      !values || values.length === 0
+        ? allLabel
+        : values.map((v) => (v.startsWith("label:") ? v.slice(6) : getSelectedLabel(type, v))).join(", ");
 
-    doc.text(`Sector: ${filters.selectedSector}  |  PJS: ${pjsName.slice(0, 32)}  |  Ciudad: ${ciudadName.slice(0, 32)}`, 16, 42);
+    const pjsName = formatMultiFilterLabel("pjs", filters.selectedPjs, "Todos");
+    const ciudadName = formatMultiFilterLabel("ciudades", filters.selectedCiudad, "Todas");
+    const medicoName = formatMultiFilterLabel("medicos", filters.selectedMedico, "Todos");
+    const aseguradoraName = formatMultiFilterLabel("aseguradoras", filters.selectedAseguradora, "Todas");
+    const sectorLabel =
+      !filters.selectedSector || filters.selectedSector.length === 0
+        ? "Todos"
+        : filters.selectedSector.join(", ");
+
+    doc.text(`Sector: ${sectorLabel}  |  PJS: ${pjsName.slice(0, 32)}  |  Ciudad: ${ciudadName.slice(0, 32)}`, 16, 42);
     doc.text(`Médico: ${medicoName.slice(0, 35)}  |  Aseguradora: ${aseguradoraName.slice(0, 35)}`, 110, 42);
 
     // 3. KPI Cards Group

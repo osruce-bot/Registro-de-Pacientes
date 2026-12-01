@@ -69,7 +69,7 @@ export interface PatientReportData {
   generatedDateTimeLabel: string;
   excelFileName: string;
   pdfFileName: string;
-  selectedEstado: "Todos" | "Activos" | "Dados de baja";
+  selectedEstado: string;
   statusFilterLabel: string;
   periodLabel: string;
   appliedFiltersList: { label: string; value: string }[];
@@ -188,16 +188,20 @@ export function computeMonthsElapsedNumber(fechaStr?: string, createdAt?: any): 
 }
 
 function resolveFilterDisplayValue(
-  selectedVal: string,
+  selectedVals: string[],
   type: LookupType,
   lookups: Record<LookupType, LookupItem[]>,
   allLabel: string
 ): string {
-  if (!selectedVal || selectedVal === "Todos") return allLabel;
-  if (selectedVal.startsWith("label:")) {
-    return selectedVal.slice(6);
-  }
-  return resolveLookupDisplayLabel(lookups, type, selectedVal, selectedVal);
+  if (!selectedVals || selectedVals.length === 0) return allLabel;
+  return selectedVals
+    .map((val) => {
+      if (val.startsWith("label:")) {
+        return val.slice(6);
+      }
+      return resolveLookupDisplayLabel(lookups, type, val, val);
+    })
+    .join(", ");
 }
 
 export function buildPatientReportData(params: {
@@ -222,7 +226,10 @@ export function buildPatientReportData(params: {
   const excelFileName = `Informe_Analisis_Pacientes_${year}-${month}-${day}_${hours}${minutes}.xlsx`;
   const pdfFileName = `Informe_Analisis_Pacientes_${year}-${month}-${day}_${hours}${minutes}.pdf`;
 
-  const selectedEstado = filters.selectedEstado || "Todos";
+  const selectedEstado =
+    !filters.selectedEstado || filters.selectedEstado.length === 0
+      ? "Todos"
+      : filters.selectedEstado.join(", ");
   const statusFilterLabel = selectedEstado;
 
   // Normalize rows first so every metric, Excel formula, and PDF table match 100%
@@ -290,9 +297,14 @@ export function buildPatientReportData(params: {
   const indicacionName = resolveFilterDisplayValue(filters.selectedIndicacion, "indicaciones", lookups, "Todas");
   const dosisName = resolveFilterDisplayValue(filters.selectedDosis, "dosis", lookups, "Todas");
 
+  const sectorLabel =
+    !filters.selectedSector || filters.selectedSector.length === 0
+      ? "Todos"
+      : filters.selectedSector.join(", ");
+
   const appliedFiltersList: { label: string; value: string }[] = [
     { label: "Estado de paciente", value: statusFilterLabel },
-    { label: "Sector", value: filters.selectedSector },
+    { label: "Sector", value: sectorLabel },
     { label: "PJS", value: pjsName },
     { label: "Ciudad / Sede", value: ciudadName },
     { label: "Médico tratante", value: medicoName },
@@ -307,7 +319,7 @@ export function buildPatientReportData(params: {
     { label: "Búsqueda textual", value: filters.searchTerm.trim() || "Ninguna" },
   ];
 
-  const pdfFilterLine1 = `Estado: ${statusFilterLabel}  |  Sector: ${filters.selectedSector}  |  PJS: ${pjsName.slice(0, 26)}  |  Ciudad: ${ciudadName.slice(0, 26)}`;
+  const pdfFilterLine1 = `Estado: ${statusFilterLabel}  |  Sector: ${sectorLabel}  |  PJS: ${pjsName.slice(0, 26)}  |  Ciudad: ${ciudadName.slice(0, 26)}`;
   const pdfFilterLine2 = `Médico: ${medicoName.slice(0, 30)}  |  Aseguradora: ${aseguradoraName.slice(0, 30)}`;
   const pdfFilterLine3 = `Fecha ingreso: ${periodLabel}  |  Institución: ${institucionName.slice(0, 24)}  |  Indicación: ${indicacionName.slice(0, 24)}`;
 
@@ -325,9 +337,9 @@ export function buildPatientReportData(params: {
   const analysisRows = analyzedRows;
   const analysisBaseCount = analysisRows.length;
   const analysisScopeLabel =
-    selectedEstado === "Todos"
+    filters.selectedEstado.length === 0 || filters.selectedEstado.length === 2
       ? "Todos los registros filtrados"
-      : selectedEstado === "Activos"
+      : filters.selectedEstado[0] === "Activos"
       ? "Pacientes activos"
       : "Pacientes dados de baja";
 
