@@ -381,7 +381,9 @@ export default function PatientsTable({
       filters.selectedDispensacion !== "Todos" ||
       filters.selectedDistribuidor !== "Todos" ||
       filters.selectedIndicacion !== "Todos" ||
-      filters.selectedDosis !== "Todos"
+      filters.selectedDosis !== "Todos" ||
+      filters.fechaIngresoDesde !== "" ||
+      filters.fechaIngresoHasta !== ""
     );
   }, [filters]);
 

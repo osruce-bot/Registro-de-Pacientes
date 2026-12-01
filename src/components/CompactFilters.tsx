@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
-import { FilterState, LookupItem, LookupType, Paciente, getFilteredPacientes } from "../types";
-import { Search, SlidersHorizontal, X, ChevronDown, ChevronUp } from "lucide-react";
+import { FilterState, INITIAL_FILTERS, LookupItem, LookupType, Paciente, formatYMDToDMY, getFilteredPacientes } from "../types";
+import { Search, SlidersHorizontal, X, ChevronDown, ChevronUp, Calendar } from "lucide-react";
 
 interface CompactFiltersProps {
   pacientes: Paciente[];
@@ -16,6 +16,7 @@ interface FilterOption {
 
 export default function CompactFilters({ pacientes, filters, onChange, lookups }: CompactFiltersProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [dateRangeError, setDateRangeError] = useState<string | null>(null);
 
   const resolveLookupLabel = (type: LookupType, id: string): string => {
     const found = (lookups[type] || []).find((item) => item.id === id);
@@ -24,7 +25,7 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
   };
 
   const getCascadingOptions = (
-    filterKey: Exclude<keyof FilterState, "searchTerm" | "selectedSector">,
+    filterKey: Exclude<keyof FilterState, "searchTerm" | "selectedSector" | "fechaIngresoDesde" | "fechaIngresoHasta">,
     idField: keyof Paciente,
     labelField: keyof Paciente,
     lookupType: LookupType
@@ -156,7 +157,9 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
       filters.selectedDispensacion !== "Todos" ||
       filters.selectedDistribuidor !== "Todos" ||
       filters.selectedIndicacion !== "Todos" ||
-      filters.selectedDosis !== "Todos"
+      filters.selectedDosis !== "Todos" ||
+      filters.fechaIngresoDesde !== "" ||
+      filters.fechaIngresoHasta !== ""
     );
   }, [filters]);
 
@@ -176,18 +179,43 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
   }, [filters]);
 
   const handleClearFilters = () => {
+    setDateRangeError(null);
+    onChange({ ...INITIAL_FILTERS });
+  };
+
+  const handleClearDateRange = () => {
+    setDateRangeError(null);
     onChange({
-      searchTerm: "",
-      selectedSector: "Todos",
-      selectedPjs: "Todos",
-      selectedCiudad: "Todos",
-      selectedMedico: "Todos",
-      selectedAseguradora: "Todos",
-      selectedInstitucion: "Todos",
-      selectedDispensacion: "Todos",
-      selectedDistribuidor: "Todos",
-      selectedIndicacion: "Todos",
-      selectedDosis: "Todos",
+      ...filters,
+      fechaIngresoDesde: "",
+      fechaIngresoHasta: "",
+    });
+  };
+
+  const handleDateChange = (
+    field: "fechaIngresoDesde" | "fechaIngresoHasta",
+    rawValue: string,
+    badInput?: boolean
+  ) => {
+    if (badInput) {
+      setDateRangeError("La fecha ingresada no es válida. Utilice el formato DD/MM/AAAA.");
+      return;
+    }
+
+    const nextDesde = field === "fechaIngresoDesde" ? rawValue : filters.fechaIngresoDesde;
+    const nextHasta = field === "fechaIngresoHasta" ? rawValue : filters.fechaIngresoHasta;
+
+    if (nextDesde && nextHasta && nextDesde > nextHasta) {
+      setDateRangeError(
+        `La fecha de ingreso desde (${formatYMDToDMY(nextDesde)}) no puede ser posterior a la fecha de ingreso hasta (${formatYMDToDMY(nextHasta)}).`
+      );
+      return;
+    }
+
+    setDateRangeError(null);
+    onChange({
+      ...filters,
+      [field]: rawValue,
     });
   };
 
@@ -199,7 +227,7 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
   };
 
   return (
-    <div className="bg-white border border-slate-150 rounded-xl p-2.5 shadow-xs whitespace-nowrap transition-all duration-200" id="filters-container">
+    <div className="bg-white border border-slate-150 rounded-xl p-2.5 shadow-xs transition-all duration-200" id="filters-container">
       {/* Top compact row */}
       <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between">
         <div className="flex flex-1 flex-col sm:flex-row gap-1.5 items-stretch sm:items-center">
@@ -231,8 +259,9 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
 
           {/* Toggle advanced filters */}
           <button
+            type="button"
             onClick={() => setIsExpanded(!isExpanded)}
-            className={`flex items-center justify-center gap-1.5 px-2.5 h-8 text-xs font-semibold rounded-lg border transition-all cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 px-2.5 h-8 text-xs font-semibold rounded-lg border transition-all cursor-pointer whitespace-nowrap ${
               isExpanded 
                 ? "bg-slate-100 border-slate-305 text-slate-800" 
                 : "bg-white hover:bg-slate-50 border-slate-200 text-slate-600"
@@ -252,13 +281,103 @@ export default function CompactFilters({ pacientes, filters, onChange, lookups }
         {/* Clear filters button */}
         {isAnyFilterActive && (
           <button
+            type="button"
             onClick={handleClearFilters}
-            className="h-8 px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-800 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all duration-200 cursor-pointer border border-rose-100/50"
+            className="h-8 px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-800 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer border border-rose-100/50 whitespace-nowrap"
             title="Limpiar todos los filtros"
           >
             <X className="h-3.5 w-3.5" />
             <span>Limpiar Filtros</span>
           </button>
+        )}
+      </div>
+
+      {/* Fecha de ingreso range filter row */}
+      <div className="mt-2 pt-2 border-t border-slate-100">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2 lg:gap-4 flex-1">
+            {/* Fecha de ingreso desde */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
+              <label
+                htmlFor="filter-fecha-ingreso-desde"
+                className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Calendar className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                <span>Fecha de ingreso desde:</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="filter-fecha-ingreso-desde"
+                  type="date"
+                  lang="es-PE"
+                  value={filters.fechaIngresoDesde}
+                  max={filters.fechaIngresoHasta || undefined}
+                  onChange={(e) => handleDateChange("fechaIngresoDesde", e.target.value, e.target.validity.badInput)}
+                  aria-label="Fecha de ingreso desde"
+                  className={`w-full sm:w-auto text-slate-700 bg-slate-50 border rounded-lg px-2 py-1 text-xs h-8 focus:bg-white focus:outline-none focus:ring-1 font-medium cursor-pointer ${
+                    dateRangeError
+                      ? "border-rose-400 focus:ring-rose-500"
+                      : "border-slate-200 focus:ring-emerald-500"
+                  }`}
+                />
+                {filters.fechaIngresoDesde && (
+                  <span className="text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 rounded px-1.5 py-0.5 whitespace-nowrap">
+                    {formatYMDToDMY(filters.fechaIngresoDesde)}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Fecha de ingreso hasta */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
+              <label
+                htmlFor="filter-fecha-ingreso-hasta"
+                className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Calendar className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                <span>Fecha de ingreso hasta:</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="filter-fecha-ingreso-hasta"
+                  type="date"
+                  lang="es-PE"
+                  value={filters.fechaIngresoHasta}
+                  min={filters.fechaIngresoDesde || undefined}
+                  onChange={(e) => handleDateChange("fechaIngresoHasta", e.target.value, e.target.validity.badInput)}
+                  aria-label="Fecha de ingreso hasta"
+                  className={`w-full sm:w-auto text-slate-700 bg-slate-50 border rounded-lg px-2 py-1 text-xs h-8 focus:bg-white focus:outline-none focus:ring-1 font-medium cursor-pointer ${
+                    dateRangeError
+                      ? "border-rose-400 focus:ring-rose-500"
+                      : "border-slate-200 focus:ring-emerald-500"
+                  }`}
+                />
+                {filters.fechaIngresoHasta && (
+                  <span className="text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 rounded px-1.5 py-0.5 whitespace-nowrap">
+                    {formatYMDToDMY(filters.fechaIngresoHasta)}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {(filters.fechaIngresoDesde || filters.fechaIngresoHasta) && (
+            <button
+              type="button"
+              onClick={handleClearDateRange}
+              className="h-8 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-800 text-[11px] font-semibold rounded-lg inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap self-start md:self-auto"
+              title="Limpiar rango de fechas de ingreso"
+            >
+              <X className="h-3 w-3" />
+              <span>Limpiar fechas</span>
+            </button>
+          )}
+        </div>
+
+        {dateRangeError && (
+          <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">
+            {dateRangeError}
+          </p>
         )}
       </div>
 

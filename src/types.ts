@@ -146,6 +146,8 @@ export interface FilterState {
   selectedDistribuidor: string;
   selectedIndicacion: string;
   selectedDosis: string;
+  fechaIngresoDesde: string;
+  fechaIngresoHasta: string;
 }
 
 export const INITIAL_FILTERS: FilterState = {
@@ -160,7 +162,63 @@ export const INITIAL_FILTERS: FilterState = {
   selectedDistribuidor: "Todos",
   selectedIndicacion: "Todos",
   selectedDosis: "Todos",
+  fechaIngresoDesde: "",
+  fechaIngresoHasta: "",
 };
+
+export function parseFechaIngresoToYMD(dateStr?: string): string | null {
+  if (!dateStr) return null;
+  const trimmed = String(dateStr).trim();
+  if (!trimmed) return null;
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const buildValidYMD = (y: number, m: number, d: number): string | null => {
+    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(y, m - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    return `${y}-${pad(m)}-${pad(d)}`;
+  };
+
+  // Excel serial number
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (!isNaN(num) && num > 30000 && num < 60000) {
+      const date = new Date(Math.round((num - 25569) * 86400) * 1000);
+      if (!isNaN(date.getTime())) {
+        return buildValidYMD(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+      }
+    }
+  }
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  const ymdMatch = trimmed.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (ymdMatch) {
+    return buildValidYMD(parseInt(ymdMatch[1], 10), parseInt(ymdMatch[2], 10), parseInt(ymdMatch[3], 10));
+  }
+
+  // DD/MM/YYYY or D/M/YYYY or DD-MM-YYYY or DD.MM.YYYY
+  const dmyMatch = trimmed.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+  if (dmyMatch) {
+    return buildValidYMD(parseInt(dmyMatch[3], 10), parseInt(dmyMatch[2], 10), parseInt(dmyMatch[1], 10));
+  }
+
+  // DD/MM/YY
+  const dmy2Match = trimmed.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
+  if (dmy2Match) {
+    const yy = parseInt(dmy2Match[3], 10);
+    const yyyy = yy > 50 ? 1900 + yy : 2000 + yy;
+    return buildValidYMD(yyyy, parseInt(dmy2Match[2], 10), parseInt(dmy2Match[1], 10));
+  }
+
+  return null;
+}
+
+export function formatYMDToDMY(ymdStr?: string): string {
+  const ymd = parseFechaIngresoToYMD(ymdStr);
+  if (!ymd) return "";
+  const [y, m, d] = ymd.split("-");
+  return `${d}/${m}/${y}`;
+}
 
 export function getPacienteFilterValue(
   p: Paciente,
@@ -214,6 +272,9 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
   const matchIndicacion = buildFilterMatcher(pacientes, filters.selectedIndicacion, "indicacionId", "indicacionLabel");
   const matchDosis = buildFilterMatcher(pacientes, filters.selectedDosis, "dosisId", "dosisLabel");
 
+  const desdeYMD = filters.fechaIngresoDesde ? parseFechaIngresoToYMD(filters.fechaIngresoDesde) : null;
+  const hastaYMD = filters.fechaIngresoHasta ? parseFechaIngresoToYMD(filters.fechaIngresoHasta) : null;
+
   return pacientes.filter((p) => {
     const matchSearch = 
       query === "" ||
@@ -225,9 +286,25 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
 
     const matchSector = filters.selectedSector === "Todos" || p.sector === filters.selectedSector;
 
+    let matchFechaIngreso = true;
+    if (desdeYMD || hastaYMD) {
+      if (desdeYMD && hastaYMD && desdeYMD > hastaYMD) {
+        matchFechaIngreso = false;
+      } else {
+        const pacienteFechaYMD = parseFechaIngresoToYMD(p.fechaIngreso);
+        if (!pacienteFechaYMD) {
+          matchFechaIngreso = false;
+        } else {
+          if (desdeYMD && pacienteFechaYMD < desdeYMD) matchFechaIngreso = false;
+          if (hastaYMD && pacienteFechaYMD > hastaYMD) matchFechaIngreso = false;
+        }
+      }
+    }
+
     return (
       matchSearch &&
       matchSector &&
+      matchFechaIngreso &&
       matchPjs(p) &&
       matchCiudad(p) &&
       matchMedico(p) &&
