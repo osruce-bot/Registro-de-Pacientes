@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Paciente, LookupItem, LookupType, FilterState, getFilteredPacientes } from "../types";
+import { Paciente, LookupItem, LookupType, FilterState, getFilteredPacientes, getPacienteEstado, isPacienteActivo } from "../types";
 import CompactFilters from "./CompactFilters";
 import { jsPDF } from "jspdf";
 import { 
@@ -51,17 +51,15 @@ export default function Dashboard({ pacientes, lookups, filters, onFilterChange 
 
   // Filter active patients to be used in all general panels & metrics of the dashboard
   const pacientesActivos = useMemo(() => {
-    return filteredPacientes.filter(p => {
-      const isInactive = p.status === "inactive";
-      const hasFechaBaja = p.fechaBaja && p.fechaBaja.trim() !== "" && p.fechaBaja.trim().toLowerCase() !== "no tiene";
-      return !isInactive && !hasFechaBaja;
-    });
+    return filteredPacientes.filter((p) => isPacienteActivo(p));
   }, [filteredPacientes]);
 
   // Total stats with basic selectors
   const stats = useMemo(() => {
-    const total = filteredPacientes.length; // Total of ALL matching records (e.g., 270)
-    const activos = pacientesActivos.length; // Active only (e.g., 233)
+    const total = filteredPacientes.length; // Total of ALL matching records
+    const activos = pacientesActivos.length; // Active only
+    const generados = filteredPacientes.filter((p) => getPacienteEstado(p) === "Generado").length;
+    const bajas = filteredPacientes.filter((p) => getPacienteEstado(p) === "De baja").length;
     const publico = pacientesActivos.filter(p => p.sector === "Público").length;
     const privado = pacientesActivos.filter(p => p.sector === "Privado").length;
     
@@ -74,6 +72,8 @@ export default function Dashboard({ pacientes, lookups, filters, onFilterChange 
     return {
       total,
       activos,
+      generados,
+      bajas,
       publico,
       privado,
       totalCiudades,
@@ -297,22 +297,25 @@ export default function Dashboard({ pacientes, lookups, filters, onFilterChange 
     ].filter(item => item.value > 0);
   }, [pacientesActivos]);
 
-  // Compute Active vs Inactive Patients - KPI Suggestion for Retention rate (uses ALL patients)
+  // Compute Active vs Generado vs De baja Patients - KPI Suggestion for Retention rate (uses ALL patients)
   const retentionKpiData = useMemo(() => {
     const total = filteredPacientes.length || 1;
-    const activos = pacientesActivos.length;
-    const bajas = Math.max(0, total - activos);
+    const activos = stats.activos;
+    const bajas = stats.bajas;
+    const generados = stats.generados;
     const rate = Math.round((activos / total) * 100);
     return {
       rate,
       activos,
+      generados,
       bajas,
       chart: [
         { name: "Activos (En Tratamiento)", value: activos, color: "#10b981" },
-        { name: "Bajas (Retirados)", value: bajas, color: "#f43f5e" }
+        { name: "Generados", value: generados, color: "#f59e0b" },
+        { name: "De baja (Retirados)", value: bajas, color: "#f43f5e" }
       ].filter(item => item.value > 0)
     };
-  }, [filteredPacientes, pacientesActivos]);
+  }, [filteredPacientes, stats]);
 
   // Helper to parse dates into YYYY-MM key
   const getMonthYearKey = (fechaIngreso?: string, createdAt?: string): string => {
@@ -446,8 +449,8 @@ export default function Dashboard({ pacientes, lookups, filters, onFilterChange 
     });
 
     const total = filteredPacientes.length;
-    const activos = pacientesActivos.length;
-    const bajas = total - activos;
+    const activos = stats.activos;
+    const bajas = stats.bajas;
     const rateActivos = total > 0 ? Math.round((activos / total) * 100) : 0;
     const rateBajas = total > 0 ? Math.round((bajas / total) * 100) : 0;
 
@@ -768,10 +771,10 @@ export default function Dashboard({ pacientes, lookups, filters, onFilterChange 
             </div>
           </div>
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{stats.total - stats.activos}</h3>
+            <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{stats.bajas}</h3>
             <p className="text-xs text-rose-600 font-semibold flex items-center gap-1.5">
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-              {stats.total > 0 ? Math.round(((stats.total - stats.activos) / stats.total) * 100) : 0}% de bajas
+              {stats.total > 0 ? Math.round((stats.bajas / stats.total) * 100) : 0}% de bajas
             </p>
           </div>
         </div>

@@ -9,6 +9,25 @@ export interface AppUser {
   updatedAt?: any;
 }
 
+export type PacienteEstado = "Activo" | "Generado" | "De baja";
+
+export const PACIENTE_ESTADOS: PacienteEstado[] = ["Activo", "Generado", "De baja"];
+
+export const SPANISH_MONTHS: { value: string; label: string }[] = [
+  { value: "01", label: "Enero" },
+  { value: "02", label: "Febrero" },
+  { value: "03", label: "Marzo" },
+  { value: "04", label: "Abril" },
+  { value: "05", label: "Mayo" },
+  { value: "06", label: "Junio" },
+  { value: "07", label: "Julio" },
+  { value: "08", label: "Agosto" },
+  { value: "09", label: "Septiembre" },
+  { value: "10", label: "Octubre" },
+  { value: "11", label: "Noviembre" },
+  { value: "12", label: "Diciembre" },
+];
+
 export interface Paciente {
   id: string; // Patient Document ID
   nombre: string;
@@ -34,11 +53,13 @@ export interface Paciente {
   dosisLabel: string;
   notesEncrypted: string; // Obfuscated/encrypted clinical notes
   lineaTratamiento?: string; // Line of treatment
-  fechaIngreso?: string; // Date of entry
-  fechaBaja?: string; // Date of exit/withdrawal
+  fechaIngreso?: string; // Fecha de activo
+  fechaGenerado?: string; // Fecha de generado
+  fechaBaja?: string; // Fecha de baja
+  estado?: PacienteEstado; // Canonical 3-state marker (preserves independent dates on state transitions)
   createdAt: any; // Firestore Timestamp or ISO string
   updatedAt: any;
-  status: "active" | "inactive";
+  status: "active" | "generado" | "inactive";
 }
 
 export interface LookupItem {
@@ -136,7 +157,7 @@ export const LOOKUPS_CONFIG: Record<LookupType, LookupConfig> = {
 
 export interface FilterState {
   searchTerm: string;
-  selectedEstado: ("Activos" | "Dados de baja")[];
+  selectedEstado: PacienteEstado[];
   selectedSector: ("Público" | "Privado")[];
   selectedPjs: string[];
   selectedCiudad: string[];
@@ -147,8 +168,8 @@ export interface FilterState {
   selectedDistribuidor: string[];
   selectedIndicacion: string[];
   selectedDosis: string[];
-  fechaIngresoDesde: string;
-  fechaIngresoHasta: string;
+  selectedAnios: string[];
+  selectedMeses: string[];
 }
 
 export const INITIAL_FILTERS: FilterState = {
@@ -164,8 +185,8 @@ export const INITIAL_FILTERS: FilterState = {
   selectedDistribuidor: [],
   selectedIndicacion: [],
   selectedDosis: [],
-  fechaIngresoDesde: "",
-  fechaIngresoHasta: "",
+  selectedAnios: [],
+  selectedMeses: [],
 };
 
 export function parseFechaIngresoToYMD(dateStr?: string): string | null {
@@ -220,6 +241,84 @@ export function formatYMDToDMY(ymdStr?: string): string {
   if (!ymd) return "";
   const [y, m, d] = ymd.split("-");
   return `${d}/${m}/${y}`;
+}
+
+export function getTodayLocalYMD(): string {
+  const today = new Date();
+  const yyyy = today.getFullYear();
+  const mm = String(today.getMonth() + 1).padStart(2, "0");
+  const dd = String(today.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function statusFromEstado(estado: PacienteEstado): "active" | "generado" | "inactive" {
+  if (estado === "Generado") return "generado";
+  if (estado === "De baja") return "inactive";
+  return "active";
+}
+
+export function getPacienteEstado(p: Paciente): PacienteEstado {
+  const explicitEstado = String(p.estado || "").trim().toLowerCase();
+  if (explicitEstado === "activo") return "Activo";
+  if (explicitEstado === "generado") return "Generado";
+  if (explicitEstado === "de baja" || explicitEstado === "baja") return "De baja";
+
+  const statusVal = String(p.status || "").trim().toLowerCase();
+  if (statusVal === "generado" || statusVal === "generated") {
+    return "Generado";
+  }
+  if (
+    statusVal === "inactive" ||
+    statusVal === "inactivo" ||
+    statusVal === "baja" ||
+    statusVal === "de baja"
+  ) {
+    return "De baja";
+  }
+
+  // Backward compatibility for historical untouched Firestore records that only indicated withdrawal via fechaBaja
+  const hasLegacyFechaBaja = Boolean(
+    p.fechaBaja &&
+      p.fechaBaja.trim() !== "" &&
+      p.fechaBaja.trim().toLowerCase() !== "no tiene"
+  );
+  if (hasLegacyFechaBaja) {
+    return "De baja";
+  }
+
+  return "Activo";
+}
+
+export function getPacienteFechaByEstado(
+  p: Paciente,
+  estadoOverride?: PacienteEstado
+): string {
+  const target = estadoOverride ?? getPacienteEstado(p);
+  if (target === "Generado") return String(p.fechaGenerado || "").trim();
+  if (target === "De baja") {
+    const rawBaja = String(p.fechaBaja || "").trim();
+    return rawBaja.toLowerCase() === "no tiene" ? "" : rawBaja;
+  }
+  return String(p.fechaIngreso || "").trim();
+}
+
+export function getPacienteFechaByEstadoYMD(
+  p: Paciente,
+  estadoOverride?: PacienteEstado
+): string | null {
+  const raw = getPacienteFechaByEstado(p, estadoOverride);
+  return parseFechaIngresoToYMD(raw);
+}
+
+export function getAllPacienteValidYears(p: Paciente): string[] {
+  const years = new Set<string>();
+  [p.fechaIngreso, p.fechaGenerado, p.fechaBaja].forEach((raw) => {
+    const ymd = parseFechaIngresoToYMD(raw);
+    if (ymd) {
+      years.add(ymd.slice(0, 4));
+    }
+  });
+  return Array.from(years);
 }
 
 export function getPacienteFilterValue(
@@ -281,8 +380,8 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
   const matchIndicacion = buildFilterMatcher(pacientes, filters.selectedIndicacion, "indicacionId", "indicacionLabel");
   const matchDosis = buildFilterMatcher(pacientes, filters.selectedDosis, "dosisId", "dosisLabel");
 
-  const desdeYMD = filters.fechaIngresoDesde ? parseFechaIngresoToYMD(filters.fechaIngresoDesde) : null;
-  const hastaYMD = filters.fechaIngresoHasta ? parseFechaIngresoToYMD(filters.fechaIngresoHasta) : null;
+  const hasYearFilter = filters.selectedAnios && filters.selectedAnios.length > 0;
+  const hasMonthFilter = filters.selectedMeses && filters.selectedMeses.length > 0;
 
   return pacientes.filter((p) => {
     const matchSearch = 
@@ -293,28 +392,32 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
       (p.ciudadLabel && p.ciudadLabel.toLowerCase().includes(query)) ||
       (p.medicoLabel && p.medicoLabel.toLowerCase().includes(query));
 
+    const estadoActual = getPacienteEstado(p);
+
     // OR logic within selectedEstado
     const matchEstado =
       filters.selectedEstado.length === 0 ||
-      filters.selectedEstado.some((st) => (st === "Activos" ? isPacienteActivo(p) : !isPacienteActivo(p)));
+      filters.selectedEstado.includes(estadoActual);
 
     // OR logic within selectedSector
     const matchSector =
       filters.selectedSector.length === 0 ||
       filters.selectedSector.includes(p.sector);
 
-    let matchFechaIngreso = true;
-    if (desdeYMD || hastaYMD) {
-      if (desdeYMD && hastaYMD && desdeYMD > hastaYMD) {
-        matchFechaIngreso = false;
+    // State-aware Year & Month multi-select filtering:
+    // Evaluates each record using the date corresponding to its current state
+    // (Activo -> fechaIngreso, Generado -> fechaGenerado, De baja -> fechaBaja)
+    let matchFechaEstado = true;
+    if (hasYearFilter || hasMonthFilter) {
+      const fechaEstadoYMD = getPacienteFechaByEstadoYMD(p, estadoActual);
+      if (!fechaEstadoYMD) {
+        matchFechaEstado = false;
       } else {
-        const pacienteFechaYMD = parseFechaIngresoToYMD(p.fechaIngreso);
-        if (!pacienteFechaYMD) {
-          matchFechaIngreso = false;
-        } else {
-          if (desdeYMD && pacienteFechaYMD < desdeYMD) matchFechaIngreso = false;
-          if (hastaYMD && pacienteFechaYMD > hastaYMD) matchFechaIngreso = false;
-        }
+        const recordYear = fechaEstadoYMD.slice(0, 4);
+        const recordMonth = fechaEstadoYMD.slice(5, 7);
+        const matchAnio = !hasYearFilter || filters.selectedAnios.includes(recordYear);
+        const matchMes = !hasMonthFilter || filters.selectedMeses.includes(recordMonth);
+        matchFechaEstado = matchAnio && matchMes;
       }
     }
 
@@ -323,7 +426,7 @@ export function getFilteredPacientes(pacientes: Paciente[], filters: FilterState
       matchSearch &&
       matchEstado &&
       matchSector &&
-      matchFechaIngreso &&
+      matchFechaEstado &&
       matchPjs(p) &&
       matchCiudad(p) &&
       matchMedico(p) &&
@@ -349,14 +452,7 @@ export function capitalizeProperName(str: string): string {
 }
 
 export function isPacienteActivo(p: Paciente): boolean {
-  const statusVal = String(p.status || "").toLowerCase();
-  const isInactive = statusVal === "inactive" || statusVal === "inactivo" || statusVal === "baja";
-  const hasFechaBaja = Boolean(
-    p.fechaBaja &&
-    p.fechaBaja.trim() !== "" &&
-    p.fechaBaja.trim().toLowerCase() !== "no tiene"
-  );
-  return !isInactive && !hasFechaBaja;
+  return getPacienteEstado(p) === "Activo";
 }
 
 

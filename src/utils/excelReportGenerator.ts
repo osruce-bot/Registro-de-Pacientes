@@ -18,6 +18,9 @@ const PALETTE = {
   emerald: "10B981",
   emeraldDark: "065F46",
   emeraldBg: "ECFDF5",
+  amber: "D97706",
+  amberDark: "92400E",
+  amberBg: "FEF3C7",
   rose: "EF4444",
   roseDark: "991B1B",
   roseBg: "FEF2F2",
@@ -243,7 +246,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   });
 
   // ---------------------------------------------------------------------------
-  // HOJA 5 – DATOS ANALIZADOS (built early so row bounds are exact for formulas)
+  // HOJA 5 – DATOS ANALIZADOS (17 columns A..Q with independent state dates)
   // ---------------------------------------------------------------------------
   const dataHeaders = [
     "Código Anonimizado",
@@ -259,7 +262,8 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     "Indicación",
     "Dosis",
     "Línea de Tratamiento",
-    "Fecha de Ingreso",
+    "Fecha de Activo",
+    "Fecha de Generado",
     "Fecha de Baja",
     "Meses Permanencia",
   ];
@@ -276,7 +280,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   wsDatos.mergeCells(4, 1, 4, dataHeaders.length);
   const privacyNotice = wsDatos.getCell(4, 1);
   privacyNotice.value =
-    "Nota de confidencialidad: Los datos personales identificables y las notas clínicas cifradas han sido excluidos/anonimizados conforme a los permisos de acceso vigentes. Los filtros y fórmulas del libro están vinculados a esta tabla.";
+    "Nota de confidencialidad: Los datos personales identificables y las notas clínicas cifradas han sido excluidos/anonimizados. Se conservan las tres fechas independientes (Activo, Generado, De baja); cuando falta la fecha del estado actual se indica 'Sin fecha disponible'.";
   privacyNotice.font = { name: FONT_NAME, size: FONT_SIZE, italic: true, color: { argb: PALETTE.slate700 } };
   privacyNotice.fill = { type: "pattern", pattern: "solid", fgColor: { argb: PALETTE.slate50 } };
   privacyNotice.alignment = { vertical: "middle", horizontal: "left", indent: 1, wrapText: true };
@@ -289,14 +293,31 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   const tableRows: (string | number | Date | ExcelJS.CellFormulaValue)[][] = hasRealRows
     ? data.analyzedRows.map((r, idx) => {
         const excelRowNum = dataStartRow + idx;
-        const ingresoDateVal = toUtcExcelDate(r.fechaIngresoYMD);
-        const bajaDateVal = toUtcExcelDate(r.fechaBajaYMD);
-        const mesesVal: number | ExcelJS.CellFormulaValue = r.fechaIngresoYMD
-          ? {
-              formula: `IF(ISNUMBER(N${excelRowNum}),MAX(0,(YEAR(TODAY())-YEAR(N${excelRowNum}))*12+MONTH(TODAY())-MONTH(N${excelRowNum})-IF(DAY(TODAY())<DAY(N${excelRowNum}),1,0)),${r.mesesPermanencia})`,
-              result: r.mesesPermanencia,
-            }
-          : r.mesesPermanencia;
+        const activoVal = r.fechaActivoYMD
+          ? toUtcExcelDate(r.fechaActivoYMD)
+          : r.estado === "Activo"
+          ? "Sin fecha disponible"
+          : "";
+        const generadoVal = r.fechaGeneradoYMD
+          ? toUtcExcelDate(r.fechaGeneradoYMD)
+          : r.estado === "Generado"
+          ? "Sin fecha disponible"
+          : "";
+        const bajaVal = r.fechaBajaYMD
+          ? toUtcExcelDate(r.fechaBajaYMD)
+          : r.estado === "De baja"
+          ? "Sin fecha disponible"
+          : "";
+
+        const stateDateColLetter =
+          r.estado === "Generado" ? "O" : r.estado === "De baja" ? "P" : "N";
+        const mesesVal: number | ExcelJS.CellFormulaValue =
+          !r.sinFechaEstado && r.fechaEstadoYMD
+            ? {
+                formula: `IF(ISNUMBER(${stateDateColLetter}${excelRowNum}),MAX(0,(YEAR(TODAY())-YEAR(${stateDateColLetter}${excelRowNum}))*12+MONTH(TODAY())-MONTH(${stateDateColLetter}${excelRowNum})-IF(DAY(TODAY())<DAY(${stateDateColLetter}${excelRowNum}),1,0)),${r.mesesPermanencia})`,
+                result: r.mesesPermanencia,
+              }
+            : 0;
 
         return [
           r.codigoAnonimizado,
@@ -312,12 +333,13 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
           r.indicacion,
           r.dosis,
           r.lineaTratamiento,
-          ingresoDateVal,
-          bajaDateVal,
+          activoVal,
+          generadoVal,
+          bajaVal,
           mesesVal,
         ];
       })
-    : [["Sin registros", "", "", "", "", "", "", "", "", "", "", "", "", "", "", 0]];
+    : [["Sin registros", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", 0]];
 
   wsDatos.addTable({
     name: "TablaPacientes",
@@ -350,13 +372,14 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
         r.indicacion,
         r.dosis,
         r.lineaTratamiento,
-        "00/00/0000",
-        "00/00/0000",
+        r.fechaActivoYMD ? "00/00/0000" : r.estado === "Activo" ? "Sin fecha disponible" : "",
+        r.fechaGeneradoYMD ? "00/00/0000" : r.estado === "Generado" ? "Sin fecha disponible" : "",
+        r.fechaBajaYMD ? "00/00/0000" : r.estado === "De baja" ? "Sin fecha disponible" : "",
         "9999",
       ];
       maxLen = Math.max(maxLen, String(vals[i] || "").length + 3);
     });
-    return Math.min(54, Math.max(18, Math.ceil(maxLen * 1.45) + 4));
+    return Math.min(54, Math.max(20, Math.ceil(maxLen * 1.45) + 4));
   });
   datosColMaxWidths.forEach((w, idx) => {
     wsDatos.getColumn(idx + 1).width = w;
@@ -373,20 +396,29 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     const isAlt = (r - dataStartRow) % 2 === 1;
     const rowBg = isAlt ? PALETTE.slate50 : PALETTE.white;
     let maxRowHeight = 26;
+    const analyzedRow = hasRealRows ? data.analyzedRows[r - dataStartRow] : null;
 
     for (let c = 1; c <= dataHeaders.length; c++) {
       const cell = rowObj.getCell(c);
-      const isFormulaCol = c === 16 && hasRealRows && data.analyzedRows[r - dataStartRow]?.fechaIngresoYMD;
+      const isFormulaCol = c === 17 && Boolean(analyzedRow && !analyzedRow.sinFechaEstado);
+      const isMissingDateNotice =
+        (c === 14 || c === 15 || c === 16) && cell.value === "Sin fecha disponible";
+
       cell.font = {
         name: FONT_NAME,
         size: FONT_SIZE,
         bold: c === 1 || c === 2,
+        italic: isMissingDateNotice,
         color: {
           argb:
             c === 2 && cell.value === "Activo"
               ? PALETTE.emeraldDark
-              : c === 2 && cell.value === "Dado de baja"
+              : c === 2 && cell.value === "Generado"
+              ? PALETTE.amberDark
+              : c === 2 && cell.value === "De baja"
               ? PALETTE.roseDark
+              : isMissingDateNotice
+              ? PALETTE.amberDark
               : isFormulaCol
               ? PALETTE.formulaText
               : PALETTE.slate800,
@@ -395,14 +427,22 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
       cell.fill = {
         type: "pattern",
         pattern: "solid",
-        fgColor: { argb: isFormulaCol ? PALETTE.formulaBg : rowBg },
+        fgColor: {
+          argb: isMissingDateNotice
+            ? PALETTE.amberBg
+            : isFormulaCol
+            ? PALETTE.formulaBg
+            : rowBg,
+        },
       };
       cell.border = thinBorder(PALETTE.slate200);
 
-      if (c === 14 || c === 15) {
-        cell.numFmt = "dd/mm/yyyy";
+      if (c === 14 || c === 15 || c === 16) {
+        if (!isMissingDateNotice) {
+          cell.numFmt = "dd/mm/yyyy";
+        }
         cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-      } else if (c === 16) {
+      } else if (c === 17) {
         cell.numFmt = "#,##0";
         cell.alignment = { vertical: "middle", horizontal: "right", wrapText: true };
       } else if (c === 1 || c === 2 || c === 7) {
@@ -421,7 +461,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
 
   configurePrintSetup(wsDatos, {
     orientation: "landscape",
-    printArea: `A1:P${dataEndRow}`,
+    printArea: `A1:Q${dataEndRow}`,
     fitToHeight: 0,
     printTitlesRow: "1:5",
     generatedLabel: data.generatedDateTimeLabel,
@@ -456,8 +496,10 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   const rngDist = `'Datos analizados'!$J$${dataStartRow}:$J$${dataEndRow}`;
   const rngInd = `'Datos analizados'!$K$${dataStartRow}:$K$${dataEndRow}`;
   const rngLinea = `'Datos analizados'!$M$${dataStartRow}:$M$${dataEndRow}`;
-  const rngFechaIng = `'Datos analizados'!$N$${dataStartRow}:$N$${dataEndRow}`;
-  const rngMeses = `'Datos analizados'!$P$${dataStartRow}:$P$${dataEndRow}`;
+  const rngFechaAct = `'Datos analizados'!$N$${dataStartRow}:$N$${dataEndRow}`;
+  const rngFechaGen = `'Datos analizados'!$O$${dataStartRow}:$O$${dataEndRow}`;
+  const rngFechaBaja = `'Datos analizados'!$P$${dataStartRow}:$P$${dataEndRow}`;
+  const rngMeses = `'Datos analizados'!$Q$${dataStartRow}:$Q$${dataEndRow}`;
 
   const writeFormulaCount = (cell: ExcelJS.Cell, formula: string, result: number) => {
     cell.value = hasRealRows ? { formula, result } : result;
@@ -488,7 +530,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
 
   let estRow = 6;
 
-  // --- TABLE 1: DISTRIBUCIÓN POR ESTADO (Rows 6..10) ---
+  // --- TABLE 1: DISTRIBUCIÓN POR ESTADO (Rows 6..11, 3 states) ---
   const estadoHeaderRow = estRow;
   wsEstadistico.getRow(estRow).height = 30;
   wsEstadistico.mergeCells(estRow, 1, estRow, 3);
@@ -504,16 +546,18 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   estRow++;
 
   const estadoDataStart = estRow; // 8
-  const estadoTotalRow = estadoDataStart + 2; // 10
   const estadoItems = [
-    { label: "Activo", count: data.activos, ratio: data.rateActivosRatio },
-    { label: "Dado de baja", count: data.bajas, ratio: data.rateBajasRatio },
+    { label: "Activo", count: data.activos, ratio: data.rateActivosRatio, color: PALETTE.emeraldDark },
+    { label: "Generado", count: data.generados, ratio: data.rateGeneradosRatio, color: PALETTE.amberDark },
+    { label: "De baja", count: data.bajas, ratio: data.rateBajasRatio, color: PALETTE.roseDark },
   ];
+  const estadoTotalRow = estadoDataStart + estadoItems.length; // 11
+
   estadoItems.forEach((item, idx) => {
     wsEstadistico.getRow(estRow).height = 26;
     const cLabel = wsEstadistico.getCell(estRow, 1);
     cLabel.value = item.label;
-    cLabel.font = { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: idx === 0 ? PALETTE.emeraldDark : PALETTE.roseDark } };
+    cLabel.font = { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: item.color } };
     cLabel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: idx % 2 === 1 ? PALETTE.slate50 : PALETTE.white } };
     cLabel.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
     cLabel.border = thinBorder(PALETTE.slate200);
@@ -589,7 +633,6 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   estRow = Math.max(estRow, secRow) + 2;
 
   // --- TABLE 3: LÍNEAS DE TRATAMIENTO ---
-  const lineaHeaderRow = estRow;
   wsEstadistico.getRow(estRow).height = 30;
   wsEstadistico.mergeCells(estRow, 1, estRow, 4);
   styleHeaderCell(wsEstadistico.getCell(estRow, 1), "3. DISTRIBUCIÓN POR LÍNEA DE TRATAMIENTO");
@@ -738,7 +781,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     }
     r++;
 
-    // Otras categorías
+    // Resto de categorías
     wsEstadistico.getRow(r).height = 26;
     const othLabel = wsEstadistico.getCell(r, 1);
     othLabel.value = "Resto de categorías";
@@ -822,7 +865,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   });
   estRow = indRangeInfo.nextRow;
 
-  // --- TABLE 8: CANALES DE DISPENSACIÓN Y DISTRIBUIDORES ---
+  // --- TABLE 8: CANALES DE DISPENSACIÓN ---
   const dispRangeInfo = renderCategoryTable({
     startRow: estRow,
     title: "8. CANALES DE DISPENSACIÓN",
@@ -834,6 +877,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   });
   estRow = dispRangeInfo.nextRow;
 
+  // --- TABLE 9: DISTRIBUIDORES ---
   const distRangeInfo = renderCategoryTable({
     startRow: estRow,
     title: "9. DISTRIBUIDORES DE ABASTECIMIENTO",
@@ -845,18 +889,19 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   });
   estRow = distRangeInfo.nextRow;
 
-  // --- TABLE 10: EVOLUCIÓN TEMPORAL MENSUAL ---
+  // --- TABLE 10: EVOLUCIÓN TEMPORAL POR FECHA DE ESTADO (POR MES) ---
   wsEstadistico.getRow(estRow).height = 30;
-  wsEstadistico.mergeCells(estRow, 1, estRow, 5);
-  styleHeaderCell(wsEstadistico.getCell(estRow, 1), "10. EVOLUCIÓN TEMPORAL DE INGRESOS (POR MES)");
+  wsEstadistico.mergeCells(estRow, 1, estRow, 6);
+  styleHeaderCell(wsEstadistico.getCell(estRow, 1), "10. EVOLUCIÓN TEMPORAL POR FECHA DE ESTADO (POR MES)");
   estRow++;
 
   wsEstadistico.getRow(estRow).height = 32;
   styleSubHeaderCell(wsEstadistico.getCell(estRow, 1), "PERÍODO (MM/AAAA)", "center");
-  styleSubHeaderCell(wsEstadistico.getCell(estRow, 2), "INGRESOS DEL MES", "right");
+  styleSubHeaderCell(wsEstadistico.getCell(estRow, 2), "REGISTROS DEL MES", "right");
   styleSubHeaderCell(wsEstadistico.getCell(estRow, 3), "% DEL TOTAL", "right");
   styleSubHeaderCell(wsEstadistico.getCell(estRow, 4), "ACUMULADO", "right");
-  styleSubHeaderCell(wsEstadistico.getCell(estRow, 5), "BAJAS DEL MES", "right");
+  styleSubHeaderCell(wsEstadistico.getCell(estRow, 5), "GENERADOS DEL MES", "right");
+  styleSubHeaderCell(wsEstadistico.getCell(estRow, 6), "BAJAS DEL MES", "right");
   estRow++;
 
   const tempDataStart = estRow;
@@ -869,14 +914,14 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
             year: data.generatedAt.getFullYear(),
             month: data.generatedAt.getMonth() + 1,
             label: `${String(data.generatedAt.getMonth() + 1).padStart(2, "0")}/${data.generatedAt.getFullYear()}`,
-            ingresos: 0,
+            registros: 0,
+            generados: 0,
             bajas: 0,
             acumulado: 0,
             pct: 0,
           },
         ];
   const tempTotalRow = tempDataStart + tempPoints.length;
-  const rngFechaBaja = `'Datos analizados'!$O$${dataStartRow}:$O$${dataEndRow}`;
 
   tempPoints.forEach((pt, idx) => {
     wsEstadistico.getRow(estRow).height = 26;
@@ -887,13 +932,21 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     cLabel.alignment = { vertical: "middle", horizontal: "center" };
     cLabel.border = thinBorder(PALETTE.slate200);
 
-    const ingFormula = `COUNTIFS(${rngFechaIng},">="&DATE(${pt.year},${pt.month},1),${rngFechaIng},"<="&EOMONTH(DATE(${pt.year},${pt.month},1),0))`;
-    writeFormulaCount(wsEstadistico.getCell(estRow, 2), ingFormula, pt.ingresos);
-    writeFormulaPct(wsEstadistico.getCell(estRow, 3), `IFERROR(B${estRow}/$B$${tempTotalRow},0)`, data.total > 0 ? pt.ingresos / data.total : 0);
+    const stateDateFormula = [
+      `COUNTIFS(${rngEstado},"Activo",${rngFechaAct},">="&DATE(${pt.year},${pt.month},1),${rngFechaAct},"<="&EOMONTH(DATE(${pt.year},${pt.month},1),0))`,
+      `COUNTIFS(${rngEstado},"Generado",${rngFechaGen},">="&DATE(${pt.year},${pt.month},1),${rngFechaGen},"<="&EOMONTH(DATE(${pt.year},${pt.month},1),0))`,
+      `COUNTIFS(${rngEstado},"De baja",${rngFechaBaja},">="&DATE(${pt.year},${pt.month},1),${rngFechaBaja},"<="&EOMONTH(DATE(${pt.year},${pt.month},1),0))`,
+    ].join("+");
+
+    writeFormulaCount(wsEstadistico.getCell(estRow, 2), stateDateFormula, pt.registros);
+    writeFormulaPct(wsEstadistico.getCell(estRow, 3), `IFERROR(B${estRow}/$B$${tempTotalRow},0)`, data.total > 0 ? pt.registros / data.total : 0);
     writeFormulaCount(wsEstadistico.getCell(estRow, 4), `SUM($B$${tempDataStart}:B${estRow})`, pt.acumulado);
 
+    const genFormula = `COUNTIFS(${rngFechaGen},">="&DATE(${pt.year},${pt.month},1),${rngFechaGen},"<="&EOMONTH(DATE(${pt.year},${pt.month},1),0))`;
+    writeFormulaCount(wsEstadistico.getCell(estRow, 5), genFormula, pt.generados);
+
     const bajaFormula = `COUNTIFS(${rngFechaBaja},">="&DATE(${pt.year},${pt.month},1),${rngFechaBaja},"<="&EOMONTH(DATE(${pt.year},${pt.month},1),0))`;
-    writeFormulaCount(wsEstadistico.getCell(estRow, 5), bajaFormula, pt.bajas);
+    writeFormulaCount(wsEstadistico.getCell(estRow, 6), bajaFormula, pt.bajas);
     estRow++;
   });
 
@@ -904,12 +957,15 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   tTotLabel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: PALETTE.emeraldBg } };
   tTotLabel.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
   tTotLabel.border = totalRowBorder();
-  const totalDatedIng = tempPoints.reduce((acc, p) => acc + p.ingresos, 0);
+
+  const totalDatedReg = tempPoints.reduce((acc, p) => acc + p.registros, 0);
+  const totalDatedGen = tempPoints.reduce((acc, p) => acc + p.generados, 0);
   const totalDatedBajas = tempPoints.reduce((acc, p) => acc + p.bajas, 0);
-  writeTotalCell(wsEstadistico.getCell(estRow, 2), `SUM(B${tempDataStart}:B${estRow - 1})`, totalDatedIng, "#,##0");
-  writeTotalCell(wsEstadistico.getCell(estRow, 3), `IFERROR(B${estRow}/B${estRow},0)`, totalDatedIng > 0 ? 1 : 0, "0%");
-  writeTotalCell(wsEstadistico.getCell(estRow, 4), `MAX(D${tempDataStart}:D${estRow - 1})`, totalDatedIng, "#,##0");
-  writeTotalCell(wsEstadistico.getCell(estRow, 5), `SUM(E${tempDataStart}:E${estRow - 1})`, totalDatedBajas, "#,##0");
+  writeTotalCell(wsEstadistico.getCell(estRow, 2), `SUM(B${tempDataStart}:B${estRow - 1})`, totalDatedReg, "#,##0");
+  writeTotalCell(wsEstadistico.getCell(estRow, 3), `IFERROR(B${estRow}/B${estRow},0)`, totalDatedReg > 0 ? 1 : 0, "0%");
+  writeTotalCell(wsEstadistico.getCell(estRow, 4), `MAX(D${tempDataStart}:D${estRow - 1})`, totalDatedReg, "#,##0");
+  writeTotalCell(wsEstadistico.getCell(estRow, 5), `SUM(E${tempDataStart}:E${estRow - 1})`, totalDatedGen, "#,##0");
+  writeTotalCell(wsEstadistico.getCell(estRow, 6), `SUM(F${tempDataStart}:F${estRow - 1})`, totalDatedBajas, "#,##0");
   const tempDataEnd = estRow - 1;
   estRow++;
 
@@ -951,7 +1007,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   wsEstadistico.getColumn(3).width = 22;
   wsEstadistico.getColumn(4).width = 24;
   wsEstadistico.getColumn(5).width = 34;
-  wsEstadistico.getColumn(6).width = 22;
+  wsEstadistico.getColumn(6).width = 24;
   wsEstadistico.getColumn(7).width = 22;
   wsEstadistico.getColumn(8).width = 26;
 
@@ -964,7 +1020,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   });
 
   // ---------------------------------------------------------------------------
-  // HOJA 3 – INDICADORES KPI (formula-driven from Datos analizados & Estadístico)
+  // HOJA 3 – INDICADORES KPI (14 KPIs, rows 6..19)
   // ---------------------------------------------------------------------------
   applyBanner(
     wsKpi,
@@ -997,21 +1053,22 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     styleHeaderCell(wsKpi.getCell(5, i + 1), h, i === 3 || i === 5 ? "right" : i === 0 || i === 4 ? "center" : "left");
   });
 
-  // Formulas for each KPI row (rows 6..18)
+  // Formulas for each KPI row (rows 6..19)
   const kpiFormulas: { resFormula: string; pctFormula: string | null; numFmt: string }[] = [
     { resFormula: `COUNTA('Datos analizados'!$A$${dataStartRow}:$A$${dataEndRow})`, pctFormula: `IF(D6>0,1,0)`, numFmt: "#,##0" }, // KPI-01 Total (row 6)
     { resFormula: `COUNTIF(${rngEstado},"Activo")`, pctFormula: `IFERROR(D7/$D$6,0)`, numFmt: "#,##0" }, // KPI-02 Activos (row 7)
-    { resFormula: `COUNTIF(${rngEstado},"Dado de baja")`, pctFormula: `IFERROR(D8/$D$6,0)`, numFmt: "#,##0" }, // KPI-03 Bajas (row 8)
-    { resFormula: `COUNTIF(${rngSector},"Público")`, pctFormula: `IFERROR(D9/$D$6,0)`, numFmt: "#,##0" }, // KPI-04 Público (row 9)
-    { resFormula: `COUNTIF(${rngSector},"Privado")`, pctFormula: `IFERROR(D10/$D$6,0)`, numFmt: "#,##0" }, // KPI-05 Privado (row 10)
-    { resFormula: `'Análisis estadístico'!B${lineaDataStart}`, pctFormula: `IFERROR(D11/$D$6,0)`, numFmt: "#,##0" }, // KPI-06 L1 (row 11)
-    { resFormula: `'Análisis estadístico'!B${lineaDataStart + 1}`, pctFormula: `IFERROR(D12/$D$6,0)`, numFmt: "#,##0" }, // KPI-07 L2 (row 12)
-    { resFormula: `'Análisis estadístico'!B${lineaDataStart + 2}+'Análisis estadístico'!B${lineaDataStart + 3}`, pctFormula: `IFERROR(D13/$D$6,0)`, numFmt: "#,##0" }, // KPI-08 L3+ (row 13)
-    { resFormula: `IFERROR(AVERAGE(${rngMeses}),0)`, pctFormula: null, numFmt: "#,##0.0" }, // KPI-09 Avg months (row 14)
-    { resFormula: `IFERROR(MAX(${rngMeses}),0)`, pctFormula: null, numFmt: "#,##0" }, // KPI-10 Max months (row 15)
-    { resFormula: `IFERROR(MIN(${rngMeses}),0)`, pctFormula: null, numFmt: "#,##0" }, // KPI-11 Min months (row 16)
-    { resFormula: `COUNTIF('Análisis estadístico'!$B$${ciudadesRangeInfo.dStart}:$B$${ciudadesRangeInfo.dEnd},">0")`, pctFormula: null, numFmt: "#,##0" }, // KPI-12 Cities (row 17)
-    { resFormula: `COUNTIF('Análisis estadístico'!$B$${asegRangeInfo.dStart}:$B$${asegRangeInfo.dEnd},">0")`, pctFormula: null, numFmt: "#,##0" }, // KPI-13 Insurers (row 18)
+    { resFormula: `COUNTIF(${rngEstado},"Generado")`, pctFormula: `IFERROR(D8/$D$6,0)`, numFmt: "#,##0" }, // KPI-03 Generados (row 8)
+    { resFormula: `COUNTIF(${rngEstado},"De baja")`, pctFormula: `IFERROR(D9/$D$6,0)`, numFmt: "#,##0" }, // KPI-04 De baja (row 9)
+    { resFormula: `COUNTIF(${rngSector},"Público")`, pctFormula: `IFERROR(D10/$D$6,0)`, numFmt: "#,##0" }, // KPI-05 Público (row 10)
+    { resFormula: `COUNTIF(${rngSector},"Privado")`, pctFormula: `IFERROR(D11/$D$6,0)`, numFmt: "#,##0" }, // KPI-06 Privado (row 11)
+    { resFormula: `'Análisis estadístico'!B${lineaDataStart}`, pctFormula: `IFERROR(D12/$D$6,0)`, numFmt: "#,##0" }, // KPI-07 L1 (row 12)
+    { resFormula: `'Análisis estadístico'!B${lineaDataStart + 1}`, pctFormula: `IFERROR(D13/$D$6,0)`, numFmt: "#,##0" }, // KPI-08 L2 (row 13)
+    { resFormula: `'Análisis estadístico'!B${lineaDataStart + 2}+'Análisis estadístico'!B${lineaDataStart + 3}`, pctFormula: `IFERROR(D14/$D$6,0)`, numFmt: "#,##0" }, // KPI-09 L3+ (row 14)
+    { resFormula: `IFERROR(AVERAGE(${rngMeses}),0)`, pctFormula: null, numFmt: "#,##0.0" }, // KPI-10 Avg months (row 15)
+    { resFormula: `IFERROR(MAX(${rngMeses}),0)`, pctFormula: null, numFmt: "#,##0" }, // KPI-11 Max months (row 16)
+    { resFormula: `IFERROR(MIN(${rngMeses}),0)`, pctFormula: null, numFmt: "#,##0" }, // KPI-12 Min months (row 17)
+    { resFormula: `COUNTIF('Análisis estadístico'!$B$${ciudadesRangeInfo.dStart}:$B$${ciudadesRangeInfo.dEnd},">0")`, pctFormula: null, numFmt: "#,##0" }, // KPI-13 Cities (row 18)
+    { resFormula: `COUNTIF('Análisis estadístico'!$B$${asegRangeInfo.dStart}:$B$${asegRangeInfo.dEnd},">0")`, pctFormula: null, numFmt: "#,##0" }, // KPI-14 Insurers (row 19)
   ];
 
   const kpiStartRow = 6;
@@ -1106,22 +1163,22 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     ],
   });
   wsKpi.addConditionalFormatting({
-    ref: "F9:F13",
+    ref: "F8:F8",
     rules: [
       {
         type: "cellIs",
         operator: "greaterThan",
-        formulae: [0.499],
+        formulae: [0.199],
         priority: 2,
         style: {
-          fill: { type: "pattern", pattern: "solid", bgColor: { argb: `FF${PALETTE.emeraldBg}` } },
-          font: { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: `FF${PALETTE.emeraldDark}` } },
+          fill: { type: "pattern", pattern: "solid", bgColor: { argb: `FF${PALETTE.amberBg}` } },
+          font: { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: `FF${PALETTE.amberDark}` } },
         },
       },
     ],
   });
   wsKpi.addConditionalFormatting({
-    ref: "F8:F8",
+    ref: "F9:F9",
     rules: [
       {
         type: "cellIs",
@@ -1131,6 +1188,21 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
         style: {
           fill: { type: "pattern", pattern: "solid", bgColor: { argb: `FF${PALETTE.roseBg}` } },
           font: { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: `FF${PALETTE.roseDark}` } },
+        },
+      },
+    ],
+  });
+  wsKpi.addConditionalFormatting({
+    ref: "F10:F14",
+    rules: [
+      {
+        type: "cellIs",
+        operator: "greaterThan",
+        formulae: [0.499],
+        priority: 4,
+        style: {
+          fill: { type: "pattern", pattern: "solid", bgColor: { argb: `FF${PALETTE.emeraldBg}` } },
+          font: { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: `FF${PALETTE.emeraldDark}` } },
         },
       },
     ],
@@ -1218,7 +1290,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     v2.border = thinBorder(PALETTE.slate200);
   });
 
-  // Visual KPI Cards (rows 8..10)
+  // Visual KPI Cards (rows 8..10) covering all 3 states + Total
   wsResumen.getRow(7).height = 12;
   const kpiCards = [
     {
@@ -1230,7 +1302,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
       pctFormula: `'Indicadores KPI'!F7`,
       pctResult: data.rateActivosRatio,
       pctFmt: "0%",
-      sub: "En tratamiento actual",
+      sub: "Estado Activo",
       bg: PALETTE.emeraldBg,
       border: PALETTE.emerald,
       textColor: PALETTE.emeraldDark,
@@ -1238,44 +1310,44 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     {
       colStart: 3,
       colEnd: 4,
-      title: "RETIRADOS / BAJAS",
+      title: "PACIENTES GENERADOS",
       valFormula: `'Indicadores KPI'!D8`,
-      valResult: data.bajas,
+      valResult: data.generados,
       pctFormula: `'Indicadores KPI'!F8`,
+      pctResult: data.rateGeneradosRatio,
+      pctFmt: "0%",
+      sub: "Estado Generado",
+      bg: PALETTE.amberBg,
+      border: PALETTE.amber,
+      textColor: PALETTE.amberDark,
+    },
+    {
+      colStart: 5,
+      colEnd: 6,
+      title: "PACIENTES DE BAJA",
+      valFormula: `'Indicadores KPI'!D9`,
+      valResult: data.bajas,
+      pctFormula: `'Indicadores KPI'!F9`,
       pctResult: data.rateBajasRatio,
       pctFmt: "0%",
-      sub: "Suspensiones registradas",
+      sub: "Estado De baja",
       bg: PALETTE.roseBg,
       border: PALETTE.rose,
       textColor: PALETTE.roseDark,
     },
     {
-      colStart: 5,
-      colEnd: 6,
+      colStart: 7,
+      colEnd: 8,
       title: "TOTAL ANALIZADOS",
       valFormula: `'Indicadores KPI'!D6`,
       valResult: data.total,
       pctFormula: `'Indicadores KPI'!F6`,
       pctResult: data.total > 0 ? 1 : 0,
       pctFmt: "0%",
-      sub: "Población filtrada evaluada",
+      sub: "Base filtrada evaluada",
       bg: PALETTE.slate50,
       border: PALETTE.navy,
       textColor: PALETTE.navy,
-    },
-    {
-      colStart: 7,
-      colEnd: 8,
-      title: "PERMANENCIA PROMEDIO",
-      valFormula: `'Indicadores KPI'!D14`,
-      valResult: data.avgMonths,
-      pctFormula: null,
-      pctResult: null,
-      pctFmt: "#,##0.0",
-      sub: "Meses desde ingreso",
-      bg: PALETTE.formulaBg,
-      border: PALETTE.sky,
-      textColor: PALETTE.formulaText,
     },
   ];
 
@@ -1297,18 +1369,13 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     vCell.value = hasRealRows ? { formula: card.valFormula, result: card.valResult } : card.valResult;
     vCell.font = { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: card.textColor } };
     vCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: card.bg } };
-    vCell.numFmt = card.colStart === 7 ? "#,##0.0" : "#,##0";
+    vCell.numFmt = "#,##0";
     vCell.alignment = { vertical: "middle", horizontal: "center" };
 
     const pCell = wsResumen.getCell(9, card.colEnd);
-    if (card.pctFormula !== null && card.pctResult !== null) {
-      pCell.value = hasRealRows ? { formula: card.pctFormula, result: card.pctResult } : card.pctResult;
-      pCell.numFmt = card.pctFmt;
-      pCell.font = { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: card.textColor } };
-    } else {
-      pCell.value = "meses";
-      pCell.font = { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: card.textColor } };
-    }
+    pCell.value = hasRealRows ? { formula: card.pctFormula, result: card.pctResult } : card.pctResult;
+    pCell.numFmt = card.pctFmt;
+    pCell.font = { name: FONT_NAME, size: FONT_SIZE, bold: true, color: { argb: card.textColor } };
     pCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: card.bg } };
     pCell.alignment = { vertical: "middle", horizontal: "center" };
 
@@ -1330,7 +1397,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     }
   });
 
-  // Applied filters section (rows 12..19 in two columns)
+  // Applied filters section
   wsResumen.getRow(11).height = 12;
   let resRow = 12;
   wsResumen.getRow(resRow).height = 30;
@@ -1395,9 +1462,10 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
 
   const summaryHighlights: { label: string; formula: string | null; staticVal: string | number; fmt?: string }[] = [
     { label: "Registros totales analizados", formula: `'Indicadores KPI'!D6`, staticVal: data.total, fmt: "#,##0" },
-    { label: "Sector Público (cantidad)", formula: `'Indicadores KPI'!D9`, staticVal: data.publicoCount, fmt: "#,##0" },
-    { label: "Sector Privado (cantidad)", formula: `'Indicadores KPI'!D10`, staticVal: data.privadoCount, fmt: "#,##0" },
-    { label: "Pacientes en 1era Línea", formula: `'Indicadores KPI'!D11`, staticVal: data.l1Count, fmt: "#,##0" },
+    { label: "Permanencia promedio (meses según estado)", formula: `'Indicadores KPI'!D15`, staticVal: data.avgMonths, fmt: "#,##0.0" },
+    { label: "Sector Público (cantidad)", formula: `'Indicadores KPI'!D10`, staticVal: data.publicoCount, fmt: "#,##0" },
+    { label: "Sector Privado (cantidad)", formula: `'Indicadores KPI'!D11`, staticVal: data.privadoCount, fmt: "#,##0" },
+    { label: "Pacientes en 1era Línea", formula: `'Indicadores KPI'!D12`, staticVal: data.l1Count, fmt: "#,##0" },
     { label: "Sede / Ciudad líder", formula: null, staticVal: data.topCiudades[0] ? `${data.topCiudades[0].name} (${data.topCiudades[0].count} pac. / ${data.topCiudades[0].pct}%)` : "No registrada" },
     { label: "Aseguradora principal", formula: null, staticVal: data.topAseguradoras[0] ? `${data.topAseguradoras[0].name} (${data.topAseguradoras[0].count} pac. / ${data.topAseguradoras[0].pct}%)` : "No registrada" },
     { label: "Médico tratante con mayor cobertura", formula: null, staticVal: data.topMedicos[0] ? `${data.topMedicos[0].name} (${data.topMedicos[0].count} pac.)` : "No registrado" },
@@ -1488,10 +1556,10 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
   const dashCards = [
     { c1: 1, c2: 2, label: "TOTAL REGISTROS", f: `'Indicadores KPI'!D6`, res: data.total, fmt: "#,##0", sub: "Base filtrada", bg: PALETTE.slate50, border: PALETTE.navy, color: PALETTE.navy },
     { c1: 3, c2: 4, label: "ACTIVOS", f: `'Indicadores KPI'!D7`, res: data.activos, fmt: "#,##0", sub: `${data.rateActivos}% del total`, bg: PALETTE.emeraldBg, border: PALETTE.emerald, color: PALETTE.emeraldDark },
-    { c1: 5, c2: 6, label: "DADOS DE BAJA", f: `'Indicadores KPI'!D8`, res: data.bajas, fmt: "#,##0", sub: `${data.rateBajas}% del total`, bg: PALETTE.roseBg, border: PALETTE.rose, color: PALETTE.roseDark },
-    { c1: 7, c2: 8, label: "% SECTOR PÚBLICO", f: `'Indicadores KPI'!F9`, res: data.pubRatio, fmt: "0%", sub: `${data.publicoCount} pacientes`, bg: PALETTE.formulaBg, border: PALETTE.sky, color: PALETTE.formulaText },
-    { c1: 9, c2: 10, label: "% 1ERA LÍNEA", f: `'Indicadores KPI'!F11`, res: data.analysisBaseCount > 0 ? data.l1Count / data.analysisBaseCount : 0, fmt: "0%", sub: `${data.l1Count} pacientes`, bg: PALETTE.slate50, border: PALETTE.navy, color: PALETTE.navy },
-    { c1: 11, c2: 12, label: "PERMANENCIA MEDIA", f: `'Indicadores KPI'!D14`, res: data.avgMonths, fmt: "#,##0.0", sub: "Meses promedio", bg: PALETTE.formulaBg, border: PALETTE.sky, color: PALETTE.formulaText },
+    { c1: 5, c2: 6, label: "GENERADOS", f: `'Indicadores KPI'!D8`, res: data.generados, fmt: "#,##0", sub: `${data.rateGenerados}% del total`, bg: PALETTE.amberBg, border: PALETTE.amber, color: PALETTE.amberDark },
+    { c1: 7, c2: 8, label: "DE BAJA", f: `'Indicadores KPI'!D9`, res: data.bajas, fmt: "#,##0", sub: `${data.rateBajas}% del total`, bg: PALETTE.roseBg, border: PALETTE.rose, color: PALETTE.roseDark },
+    { c1: 9, c2: 10, label: "% SECTOR PÚBLICO", f: `'Indicadores KPI'!F10`, res: data.pubRatio, fmt: "0%", sub: `${data.publicoCount} pacientes`, bg: PALETTE.formulaBg, border: PALETTE.sky, color: PALETTE.formulaText },
+    { c1: 11, c2: 12, label: "PERMANENCIA MEDIA", f: `'Indicadores KPI'!D15`, res: data.avgMonths, fmt: "#,##0.0", sub: "Meses promedio", bg: PALETTE.formulaBg, border: PALETTE.sky, color: PALETTE.formulaText },
   ];
 
   dashCards.forEach((dc) => {
@@ -1700,7 +1768,7 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
     },
     {
       id: 4,
-      title: "Evolución Temporal de Ingresos Mensuales",
+      title: "Evolución Temporal por Fecha de Estado (Mensual)",
       type: "line",
       fromCol: 6,
       fromRow: 26,
@@ -1710,11 +1778,11 @@ export async function generatePatientExcelReport(data: PatientReportData): Promi
       showDataLabels: true,
       series: [
         {
-          name: "Ingresos del Mes",
+          name: "Registros del Mes",
           categoriesFormula: `${statsSheetRef}!$A$${tempDataStart}:$A$${tempDataEnd}`,
           valuesFormula: `${statsSheetRef}!$B$${tempDataStart}:$B$${tempDataEnd}`,
           categories: tempPoints.map((p) => p.label),
-          values: tempPoints.map((p) => p.ingresos),
+          values: tempPoints.map((p) => p.registros),
           colorHex: PALETTE.emerald,
         },
         {

@@ -1,5 +1,19 @@
 import React, { useState, useMemo, useRef } from "react";
-import { Paciente, LookupItem, LookupType, FilterState, getFilteredPacientes } from "../types";
+import {
+  Paciente,
+  PacienteEstado,
+  PACIENTE_ESTADOS,
+  LookupItem,
+  LookupType,
+  FilterState,
+  getFilteredPacientes,
+  getPacienteEstado,
+  getPacienteFechaByEstado,
+  getPacienteFechaByEstadoYMD,
+  getTodayLocalYMD,
+  parseFechaIngresoToYMD,
+  statusFromEstado,
+} from "../types";
 import CompactFilters from "./CompactFilters";
 import { decryptText, encryptText } from "../encryptUtils";
 import { 
@@ -28,6 +42,7 @@ import { generatePatientExcelReport } from "../utils/excelReportGenerator";
 import { generatePatientPdfReport } from "../utils/pdfReportGenerator";
 
 type EditFieldKey =
+  | "estado"
   | "pjsId"
   | "ciudadId"
   | "medicoId"
@@ -40,6 +55,7 @@ type EditFieldKey =
   | "dosisId"
   | "lineaTratamiento"
   | "fechaIngreso"
+  | "fechaGenerado"
   | "fechaBaja";
 
 function isValidDateString(dateStr: string): boolean {
@@ -267,6 +283,7 @@ export default function PatientsTable({
 }: PatientsTableProps) {
   // Edit modal state
   const [editingPaciente, setEditingPaciente] = useState<Paciente | null>(null);
+  const [tempEstado, setTempEstado] = useState<PacienteEstado>("Activo");
   const [tempPjsId, setTempPjsId] = useState("");
   const [tempCiudadId, setTempCiudadId] = useState("");
   const [tempMedicoId, setTempMedicoId] = useState("");
@@ -279,13 +296,31 @@ export default function PatientsTable({
   const [tempDosisId, setTempDosisId] = useState("");
   const [tempLineaTratamiento, setTempLineaTratamiento] = useState("");
   const [tempFechaIngreso, setTempFechaIngreso] = useState("");
+  const [tempFechaGenerado, setTempFechaGenerado] = useState("");
   const [tempFechaBaja, setTempFechaBaja] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
   const [editFieldErrors, setEditFieldErrors] = useState<Partial<Record<EditFieldKey, boolean>>>({});
   const [editFormError, setEditFormError] = useState<string | null>(null);
   const [editSuccessMessage, setEditSuccessMessage] = useState<string | null>(null);
   const editFechaIngresoRef = useRef<HTMLInputElement>(null);
+  const editFechaGeneradoRef = useRef<HTMLInputElement>(null);
   const editFechaBajaRef = useRef<HTMLInputElement>(null);
+
+  const handleEditEstadoChange = (nextEstado: PacienteEstado) => {
+    setTempEstado(nextEstado);
+    clearEditFieldError("estado");
+    const todayYMD = getTodayLocalYMD();
+    if (nextEstado === "Activo") {
+      if (!tempFechaIngreso.trim()) setTempFechaIngreso(todayYMD);
+      clearEditFieldError("fechaIngreso");
+    } else if (nextEstado === "Generado") {
+      if (!tempFechaGenerado.trim()) setTempFechaGenerado(todayYMD);
+      clearEditFieldError("fechaGenerado");
+    } else if (nextEstado === "De baja") {
+      if (!tempFechaBaja.trim()) setTempFechaBaja(todayYMD);
+      clearEditFieldError("fechaBaja");
+    }
+  };
 
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -355,12 +390,12 @@ export default function PatientsTable({
   const activeIndicaciones = useMemo(() => sortLookupList((lookups.indicaciones || []).filter(i => i.status === "activo")), [lookups]);
   const activeDosis = useMemo(() => sortLookupList((lookups.dosis || []).filter(d => d.status === "activo")), [lookups]);
 
-  // Apply search, estado, date range, and cascading catalog filters
+  // Apply search, estado, year/month, and cascading catalog filters
   const filteredPacientes = useMemo(() => {
     return getFilteredPacientes(pacientes, filters)
       .sort((a, b) => {
-        const timeA = parseDateToTime(a.fechaIngreso, a.createdAt);
-        const timeB = parseDateToTime(b.fechaIngreso, b.createdAt);
+        const timeA = parseDateToTime(getPacienteFechaByEstado(a) || a.fechaIngreso, a.createdAt);
+        const timeB = parseDateToTime(getPacienteFechaByEstado(b) || b.fechaIngreso, b.createdAt);
         return timeB - timeA;
       });
   }, [pacientes, filters]);
@@ -380,8 +415,8 @@ export default function PatientsTable({
       filters.selectedDistribuidor.length > 0 ||
       filters.selectedIndicacion.length > 0 ||
       filters.selectedDosis.length > 0 ||
-      filters.fechaIngresoDesde !== "" ||
-      filters.fechaIngresoHasta !== ""
+      filters.selectedAnios.length > 0 ||
+      filters.selectedMeses.length > 0
     );
   }, [filters]);
 
@@ -390,6 +425,7 @@ export default function PatientsTable({
     setEditFieldErrors({});
     setEditFormError(null);
     setEditingPaciente(p);
+    setTempEstado(getPacienteEstado(p));
     setTempPjsId(p.pjsId);
     setTempCiudadId(p.ciudadId);
     setTempMedicoId(p.medicoId);
@@ -401,8 +437,9 @@ export default function PatientsTable({
     setTempIndicacionId(p.indicacionId);
     setTempDosisId(p.dosisId);
     setTempLineaTratamiento(p.lineaTratamiento || "1era Línea");
-    setTempFechaIngreso(p.fechaIngreso ? formatDateToYMD(p.fechaIngreso) : "");
-    setTempFechaBaja(p.fechaBaja ? formatDateToYMD(p.fechaBaja) : "");
+    setTempFechaIngreso(parseFechaIngresoToYMD(p.fechaIngreso) || "");
+    setTempFechaGenerado(parseFechaIngresoToYMD(p.fechaGenerado) || "");
+    setTempFechaBaja(parseFechaIngresoToYMD(p.fechaBaja) || "");
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -411,6 +448,9 @@ export default function PatientsTable({
 
     const errors: Partial<Record<EditFieldKey, boolean>> = {};
 
+    if (!PACIENTE_ESTADOS.includes(tempEstado)) {
+      errors.estado = true;
+    }
     if (!tempPjsId || !(lookups.pjs || []).some(o => o.id === tempPjsId)) {
       errors.pjsId = true;
     }
@@ -444,26 +484,31 @@ export default function PatientsTable({
     if (!tempLineaTratamiento || !tempLineaTratamiento.trim()) {
       errors.lineaTratamiento = true;
     }
-    if (editFechaIngresoRef.current?.validity?.badInput || !isValidDateString(tempFechaIngreso)) {
+
+    if (editFechaIngresoRef.current?.validity?.badInput || (tempFechaIngreso.trim() !== "" && !isValidDateString(tempFechaIngreso))) {
       errors.fechaIngreso = true;
     }
-    if (editFechaBajaRef.current?.validity?.badInput) {
+    if (editFechaGeneradoRef.current?.validity?.badInput || (tempFechaGenerado.trim() !== "" && !isValidDateString(tempFechaGenerado))) {
+      errors.fechaGenerado = true;
+    }
+    if (editFechaBajaRef.current?.validity?.badInput || (tempFechaBaja.trim() !== "" && !isValidDateString(tempFechaBaja))) {
       errors.fechaBaja = true;
-    } else if (tempFechaBaja.trim() !== "") {
-      if (!isValidDateString(tempFechaBaja)) {
-        errors.fechaBaja = true;
-      } else if (isValidDateString(tempFechaIngreso) && tempFechaBaja < tempFechaIngreso) {
-        errors.fechaBaja = true;
-      }
+    }
+
+    if (tempEstado === "Activo" && !isValidDateString(tempFechaIngreso)) {
+      errors.fechaIngreso = true;
+    }
+    if (tempEstado === "Generado" && !isValidDateString(tempFechaGenerado)) {
+      errors.fechaGenerado = true;
+    }
+    if (tempEstado === "De baja" && !isValidDateString(tempFechaBaja)) {
+      errors.fechaBaja = true;
     }
 
     if (Object.keys(errors).length > 0) {
       setEditFieldErrors(errors);
-      const onlyFechaBajaError = Object.keys(errors).length === 1 && errors.fechaBaja;
       setEditFormError(
-        onlyFechaBajaError
-          ? "La fecha de baja ingresada no es válida o es anterior a la fecha de ingreso."
-          : "Deben completarse todos los campos obligatorios correctamente antes de actualizar el registro."
+        "Deben completarse todos los campos obligatorios y la fecha correspondiente al estado seleccionado antes de actualizar."
       );
       return;
     }
@@ -471,13 +516,6 @@ export default function PatientsTable({
     setEditFieldErrors({});
     setEditFormError(null);
     setIsUpdating(true);
-
-    const hasBajaDate = tempFechaBaja.trim() !== "";
-    const nextStatus: "active" | "inactive" = hasBajaDate
-      ? "inactive"
-      : editingPaciente.fechaBaja && editingPaciente.fechaBaja.trim() !== ""
-        ? "active"
-        : editingPaciente.status || "active";
 
     const pack: Paciente = {
       ...editingPaciente,
@@ -501,9 +539,11 @@ export default function PatientsTable({
       dosisId: tempDosisId,
       dosisLabel: getSelectedLabel("dosis", tempDosisId),
       lineaTratamiento: tempLineaTratamiento,
-      fechaIngreso: formatDateToDMY(tempFechaIngreso),
-      fechaBaja: hasBajaDate ? formatDateToDMY(tempFechaBaja) : "",
-      status: nextStatus,
+      fechaIngreso: tempFechaIngreso.trim() !== "" ? formatDateToDMY(tempFechaIngreso) : "",
+      fechaGenerado: tempFechaGenerado.trim() !== "" ? formatDateToDMY(tempFechaGenerado) : "",
+      fechaBaja: tempFechaBaja.trim() !== "" ? formatDateToDMY(tempFechaBaja) : "",
+      estado: tempEstado,
+      status: statusFromEstado(tempEstado),
       updatedAt: new Date().toISOString()
     };
 
@@ -785,6 +825,7 @@ export default function PatientsTable({
               <thead className="bg-slate-50/95 border-b border-slate-100 text-[10px] font-semibold text-slate-400 uppercase tracking-tight sticky top-0 z-10 backdrop-blur-xs">
                 <tr>
                   <th className="py-3.5 px-4 bg-slate-50/95">PJS</th>
+                  <th className="py-3.5 px-4 bg-slate-50/95">Estado</th>
                   <th className="py-3.5 px-4 bg-slate-50/95">Ciudad / Sede</th>
                   <th className="py-3.5 px-4 bg-slate-50/95">Médico</th>
                   <th className="py-3.5 px-4 bg-slate-50/95">Aseguradora</th>
@@ -795,7 +836,7 @@ export default function PatientsTable({
                   <th className="py-3.5 px-4 bg-slate-50/95">Indicación</th>
                   <th className="py-3.5 px-4 bg-slate-50/95">Dosis</th>
                   <th className="py-3.5 px-4 bg-slate-50/95">Línea Tto.</th>
-                  <th className="py-3.5 px-4 bg-slate-50/95">Ingreso / Baja</th>
+                  <th className="py-3.5 px-4 bg-slate-50/95">Fechas por Estado</th>
                   <th className="py-3.5 px-4 bg-slate-50/95 text-center">Meses</th>
                   <th className="py-3.5 px-4 bg-slate-50/95 text-right">Acciones</th>
                 </tr>
@@ -803,11 +844,29 @@ export default function PatientsTable({
               <tbody className="divide-y divide-slate-100">
                 {filteredPacientes.map((p) => {
                   const isExpanded = expandedPacienteId === p.id;
+                  const estadoActual = getPacienteEstado(p);
+                  const activoYMD = parseFechaIngresoToYMD(p.fechaIngreso);
+                  const generadoYMD = parseFechaIngresoToYMD(p.fechaGenerado);
+                  const bajaYMD = parseFechaIngresoToYMD(p.fechaBaja);
+                  const estadoFechaYMD = getPacienteFechaByEstadoYMD(p, estadoActual);
+                  const sinFechaEstado = !estadoFechaYMD;
+                  const estadoBadgeCls =
+                    estadoActual === "Activo"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : estadoActual === "Generado"
+                      ? "bg-amber-50 text-amber-700 border-amber-200"
+                      : "bg-rose-50 text-rose-700 border-rose-200";
+
                   return (
                     <React.Fragment key={p.id}>
                       <tr className="hover:bg-slate-50/50 transition-colors">
                         <td className="py-3 px-4 font-semibold text-slate-900">
                           {p.pjsLabel || <span className="text-slate-350">—</span>}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className={`px-2 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${estadoBadgeCls}`}>
+                            {estadoActual}
+                          </span>
                         </td>
                         <td className="py-3 px-4 text-slate-600">
                           {p.ciudadLabel || <span className="text-slate-300">No asoc.</span>}
@@ -847,19 +906,34 @@ export default function PatientsTable({
                         </td>
                         <td className="py-3 px-4 text-slate-600 font-mono text-[11px]">
                           <div className="flex flex-col gap-1 items-start">
-                            <span className="bg-slate-50 border border-slate-150/60 rounded px-1.5 py-0.5 text-[10px] text-slate-700 inline-block font-semibold">
-                              {p.fechaIngreso ? formatDateToDMY(p.fechaIngreso) : "—"}
-                            </span>
-                            {p.fechaBaja && (
-                              <span className="bg-rose-50 border border-rose-200/80 text-rose-700 rounded px-1.5 py-0.5 text-[9px] inline-block font-extrabold whitespace-nowrap">
-                                Baja: {formatDateToDMY(p.fechaBaja)}
+                            {activoYMD && (
+                              <span className="bg-emerald-50/70 border border-emerald-200/70 rounded px-1.5 py-0.5 text-[9.5px] text-emerald-800 inline-block font-semibold whitespace-nowrap">
+                                Activo: {formatDateToDMY(activoYMD)}
+                              </span>
+                            )}
+                            {generadoYMD && (
+                              <span className="bg-amber-50 border border-amber-200/80 text-amber-800 rounded px-1.5 py-0.5 text-[9.5px] inline-block font-semibold whitespace-nowrap">
+                                Generado: {formatDateToDMY(generadoYMD)}
+                              </span>
+                            )}
+                            {bajaYMD && (
+                              <span className="bg-rose-50 border border-rose-200/80 text-rose-700 rounded px-1.5 py-0.5 text-[9.5px] inline-block font-extrabold whitespace-nowrap">
+                                Baja: {formatDateToDMY(bajaYMD)}
+                              </span>
+                            )}
+                            {sinFechaEstado && (
+                              <span
+                                className="bg-slate-100 border border-slate-200 text-slate-500 rounded px-1.5 py-0.5 text-[9px] inline-block font-sans italic whitespace-nowrap"
+                                title={`Registro sin fecha disponible para el estado ${estadoActual}`}
+                              >
+                                Sin fecha ({estadoActual})
                               </span>
                             )}
                           </div>
                         </td>
                         <td className="py-3 px-4 text-slate-600 text-center">
                           <span className="bg-indigo-50 border border-indigo-200/60 rounded px-2.5 py-0.5 text-[11px] text-indigo-700 inline-block font-sans font-bold tracking-normal leading-tight">
-                            {calculateMonthsElapsed(p.fechaIngreso, p.createdAt)}
+                            {estadoFechaYMD ? calculateMonthsElapsed(estadoFechaYMD) : "—"}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right">
@@ -894,18 +968,23 @@ export default function PatientsTable({
                       </tr>
                       {isExpanded && (
                         <tr className="bg-slate-50/50">
-                          <td colSpan={13} className="py-4 px-6">
+                          <td colSpan={15} className="py-4 px-6">
                             <div className="bg-white p-5 rounded-xl border border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-slate-600 leading-normal">
                               
                               {/* Clinical Left block */}
                               <div className="space-y-2.5">
                                 <h4 className="font-bold text-slate-800 uppercase tracking-tight text-[11px]">Filiación Científica</h4>
                                 <p><strong>Código Registro:</strong> {p.id}</p>
+                                <p><strong>Estado Actual:</strong> <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${estadoBadgeCls}`}>{estadoActual}</span></p>
                                 <p><strong>Sede de Acción:</strong> {p.ciudadLabel || "No asignado"}</p>
                                 <p><strong>Jurídico (PJS):</strong> {p.pjsLabel || "Particular / Sin asociar"}</p>
-                                <p><strong>Fecha Ingreso:</strong> {p.fechaIngreso ? formatDateToDMY(p.fechaIngreso) : "No asignada"}</p>
-                                {p.fechaBaja && (
-                                  <p><strong>Fecha de Baja:</strong> <span className="text-rose-600 font-extrabold bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100 font-mono text-[10px]">{formatDateToDMY(p.fechaBaja)}</span></p>
+                                <p><strong>Fecha de Activo:</strong> {activoYMD ? formatDateToDMY(activoYMD) : "Sin fecha disponible"}</p>
+                                <p><strong>Fecha de Generado:</strong> {generadoYMD ? formatDateToDMY(generadoYMD) : "Sin fecha disponible"}</p>
+                                <p><strong>Fecha de Baja:</strong> {bajaYMD ? <span className="text-rose-600 font-extrabold bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100 font-mono text-[10px]">{formatDateToDMY(bajaYMD)}</span> : "Sin fecha disponible"}</p>
+                                {sinFechaEstado && (
+                                  <p className="text-[11px] text-amber-700 font-semibold">
+                                    Registro sin fecha disponible para el estado actual ({estadoActual}).
+                                  </p>
                                 )}
                               </div>
 
@@ -949,18 +1028,34 @@ export default function PatientsTable({
           ) : (
             filteredPacientes.map((p) => {
               const isExpanded = expandedPacienteId === p.id;
+              const estadoActual = getPacienteEstado(p);
+              const activoYMD = parseFechaIngresoToYMD(p.fechaIngreso);
+              const generadoYMD = parseFechaIngresoToYMD(p.fechaGenerado);
+              const bajaYMD = parseFechaIngresoToYMD(p.fechaBaja);
+              const estadoFechaYMD = getPacienteFechaByEstadoYMD(p, estadoActual);
+              const sinFechaEstado = !estadoFechaYMD;
+              const estadoBadgeCls =
+                estadoActual === "Activo"
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : estadoActual === "Generado"
+                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                  : "bg-rose-50 text-rose-700 border-rose-200";
               return (
                 <div key={p.id} className="p-4 space-y-3">
-                  <div className="flex justify-between items-start">
+                  <div className="flex justify-between items-start gap-2">
                     <div>
                       <h4 className="font-semibold text-slate-900 text-sm">{p.pjsLabel || "Sin Jurídico / Particular"}</h4>
                     </div>
-                    
-                    <span className={`px-2 py-0.5 text-[10px] font-medium rounded ${
-                      p.sector === "Público" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"
-                    }`}>
-                      {p.sector}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`px-2 py-0.5 text-[10px] font-bold rounded border ${estadoBadgeCls}`}>
+                        {estadoActual}
+                      </span>
+                      <span className={`px-2 py-0.5 text-[10px] font-medium rounded ${
+                        p.sector === "Público" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"
+                      }`}>
+                        {p.sector}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-xs text-slate-600">
@@ -969,19 +1064,21 @@ export default function PatientsTable({
                       {p.ciudadLabel || "No asignado"}
                     </div>
                     <div>
-                      <span className="block text-[10px] font-medium text-slate-400">Fecha de Ingreso</span>
-                      <span className="font-mono">{p.fechaIngreso ? formatDateToDMY(p.fechaIngreso) : "No asignada"}</span>
-                      {p.fechaBaja && (
-                        <div className="mt-0.5">
-                          <span className="inline-block bg-rose-50 text-rose-700 text-[9px] font-extrabold px-1 rounded border border-rose-100">
-                            Baja: {formatDateToDMY(p.fechaBaja)}
-                          </span>
-                        </div>
-                      )}
+                      <span className="block text-[10px] font-medium text-slate-400">Fechas por Estado</span>
+                      <div className="space-y-0.5 font-mono text-[10px]">
+                        {activoYMD && <div>Activo: {formatDateToDMY(activoYMD)}</div>}
+                        {generadoYMD && <div className="text-amber-700 font-semibold">Generado: {formatDateToDMY(generadoYMD)}</div>}
+                        {bajaYMD && <div className="text-rose-700 font-bold">Baja: {formatDateToDMY(bajaYMD)}</div>}
+                        {sinFechaEstado && (
+                          <div className="font-sans italic text-slate-500">Sin fecha para {estadoActual}</div>
+                        )}
+                      </div>
                     </div>
                     <div>
                       <span className="block text-[10px] font-medium text-slate-400">Meses Transcurridos</span>
-                      <span className="font-mono bg-indigo-50 text-indigo-700 font-bold px-1 py-0.5 rounded text-[10px]">{calculateMonthsElapsed(p.fechaIngreso, p.createdAt)} meses</span>
+                      <span className="font-mono bg-indigo-50 text-indigo-700 font-bold px-1 py-0.5 rounded text-[10px]">
+                        {estadoFechaYMD ? `${calculateMonthsElapsed(estadoFechaYMD)} meses` : "Sin fecha"}
+                      </span>
                     </div>
                     <div>
                       <span className="block text-[10px] font-medium text-slate-400">Aseguradora</span>
@@ -1271,13 +1368,37 @@ export default function PatientsTable({
                   </select>
                 </div>
 
-                {/* Fecha de Ingreso */}
+                {/* Estado del Registro */}
                 <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${editFieldErrors.fechaIngreso ? "text-rose-600 font-semibold" : "text-slate-500"}`}>Fecha de Ingreso *</label>
+                  <label className={`block text-[11px] font-medium mb-1 ${editFieldErrors.estado ? "text-rose-600 font-semibold" : "text-slate-500"}`}>Estado del Registro *</label>
+                  <select
+                    id="edit-estado"
+                    required
+                    value={tempEstado}
+                    onChange={(e) => handleEditEstadoChange(e.target.value as PacienteEstado)}
+                    aria-invalid={Boolean(editFieldErrors.estado)}
+                    className={`w-full rounded-lg px-3 py-1.5 text-xs focus:ring-1 cursor-pointer font-semibold border ${
+                      editFieldErrors.estado
+                        ? "text-rose-900 bg-rose-50/50 border-rose-500 focus:ring-rose-500"
+                        : "text-slate-800 bg-white border-slate-200 focus:ring-emerald-500"
+                    }`}
+                  >
+                    <option value="Activo">Activo</option>
+                    <option value="Generado">Generado</option>
+                    <option value="De baja">De baja</option>
+                  </select>
+                </div>
+
+                {/* Fecha de Activo */}
+                <div>
+                  <label className={`block text-[11px] font-medium mb-1 ${editFieldErrors.fechaIngreso ? "text-rose-600 font-semibold" : "text-slate-500"}`}>
+                    Fecha de Activo {tempEstado === "Activo" ? "*" : "(Opcional)"}
+                  </label>
                   <input
                     ref={editFechaIngresoRef}
+                    id="edit-fecha-ingreso"
                     type="date"
-                    required
+                    required={tempEstado === "Activo"}
                     value={tempFechaIngreso}
                     onChange={(e) => {
                       setTempFechaIngreso(e.target.value);
@@ -1292,12 +1413,40 @@ export default function PatientsTable({
                   />
                 </div>
 
+                {/* Fecha de Generado */}
+                <div>
+                  <label className={`block text-[11px] font-medium mb-1 ${editFieldErrors.fechaGenerado ? "text-rose-600 font-semibold" : "text-slate-500"}`}>
+                    Fecha de Generado {tempEstado === "Generado" ? "*" : "(Opcional)"}
+                  </label>
+                  <input
+                    ref={editFechaGeneradoRef}
+                    id="edit-fecha-generado"
+                    type="date"
+                    required={tempEstado === "Generado"}
+                    value={tempFechaGenerado}
+                    onChange={(e) => {
+                      setTempFechaGenerado(e.target.value);
+                      clearEditFieldError("fechaGenerado");
+                    }}
+                    aria-invalid={Boolean(editFieldErrors.fechaGenerado)}
+                    className={`w-full rounded-lg px-3 py-1.5 text-xs focus:ring-1 cursor-pointer border ${
+                      editFieldErrors.fechaGenerado
+                        ? "text-rose-900 bg-rose-50/50 border-rose-500 focus:ring-rose-500"
+                        : "text-slate-800 bg-white border-slate-200 focus:ring-emerald-500"
+                    }`}
+                  />
+                </div>
+
                 {/* Fecha de Baja */}
                 <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${editFieldErrors.fechaBaja ? "text-rose-600 font-semibold" : "text-slate-500"}`}>Fecha de Baja (Opcional)</label>
+                  <label className={`block text-[11px] font-medium mb-1 ${editFieldErrors.fechaBaja ? "text-rose-600 font-semibold" : "text-slate-500"}`}>
+                    Fecha de Baja {tempEstado === "De baja" ? "*" : "(Opcional)"}
+                  </label>
                   <input
                     ref={editFechaBajaRef}
+                    id="edit-fecha-baja"
                     type="date"
+                    required={tempEstado === "De baja"}
                     value={tempFechaBaja}
                     onChange={(e) => {
                       setTempFechaBaja(e.target.value);

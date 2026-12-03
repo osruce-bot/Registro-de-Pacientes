@@ -208,8 +208,10 @@ export async function initializeFirestoreDefaults(): Promise<{
           dosisLabel: d.dosisLabel || d.dosis || "",
           notesEncrypted: d.notesEncrypted || "",
           lineaTratamiento: d.lineaTratamiento || d.lineaTto || d.linea_tratamiento || d.linea || "",
-          fechaIngreso: d.fechaIngreso || d.fecha_ingreso || d.fecha || "",
+          fechaIngreso: d.fechaIngreso || d.fecha_ingreso || d.fechaActivo || d.fecha || "",
+          fechaGenerado: d.fechaGenerado || d.fecha_generado || "",
           fechaBaja: d.fechaBaja || d.fecha_baja || "",
+          ...(d.estado ? { estado: d.estado } : {}),
           createdAt: d.createdAt ? (d.createdAt.toDate ? d.createdAt.toDate().toISOString() : d.createdAt) : new Date().toISOString(),
           updatedAt: d.updatedAt ? (d.updatedAt.toDate ? d.updatedAt.toDate().toISOString() : d.updatedAt) : new Date().toISOString(),
           status: d.status || "active"

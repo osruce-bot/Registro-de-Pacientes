@@ -4,13 +4,14 @@ import {
   INITIAL_FILTERS,
   LookupItem,
   LookupType,
+  PACIENTE_ESTADOS,
   Paciente,
-  formatYMDToDMY,
+  SPANISH_MONTHS,
+  getAllPacienteValidYears,
   getFilteredPacientes,
-  isPacienteActivo,
 } from "../types";
 import MultiSelectFilter, { MultiSelectOption } from "./MultiSelectFilter";
-import { Search, SlidersHorizontal, X, ChevronDown, ChevronUp, Calendar, RotateCcw } from "lucide-react";
+import { Search, SlidersHorizontal, X, ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 
 interface CompactFiltersProps {
   pacientes: Paciente[];
@@ -28,7 +29,6 @@ export default function CompactFilters({
   integratedMode = false,
 }: CompactFiltersProps) {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [dateRangeError, setDateRangeError] = useState<string | null>(null);
 
   const resolveLookupLabel = (type: LookupType, id: string): string => {
     const found = (lookups[type] || []).find((item) => item.id === id);
@@ -39,7 +39,7 @@ export default function CompactFilters({
   const getCascadingOptions = (
     filterKey: Exclude<
       keyof FilterState,
-      "searchTerm" | "selectedEstado" | "selectedSector" | "fechaIngresoDesde" | "fechaIngresoHasta"
+      "searchTerm" | "selectedEstado" | "selectedSector" | "selectedAnios" | "selectedMeses"
     >,
     idField: keyof Paciente,
     labelField: keyof Paciente,
@@ -106,22 +106,10 @@ export default function CompactFilters({
     );
   };
 
-  const estadoOptions = useMemo<MultiSelectOption[]>(() => {
-    const matchingPacientes = getFilteredPacientes(pacientes, {
-      ...filters,
-      selectedEstado: [],
-    });
-    const present = new Set<"Activos" | "Dados de baja">();
-    matchingPacientes.forEach((p) => {
-      present.add(isPacienteActivo(p) ? "Activos" : "Dados de baja");
-    });
-    filters.selectedEstado.forEach((st) => present.add(st));
-
-    const ordered: ("Activos" | "Dados de baja")[] = ["Activos", "Dados de baja"];
-    return ordered
-      .filter((st) => present.has(st))
-      .map((st) => ({ value: st, label: st }));
-  }, [pacientes, filters]);
+  const estadoOptions = useMemo<MultiSelectOption[]>(
+    () => PACIENTE_ESTADOS.map((st) => ({ value: st, label: st })),
+    []
+  );
 
   const sectorOptions = useMemo<MultiSelectOption[]>(() => {
     const matchingPacientes = getFilteredPacientes(pacientes, {
@@ -140,6 +128,31 @@ export default function CompactFilters({
       .sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }))
       .map((sec) => ({ value: sec, label: sec }));
   }, [pacientes, filters]);
+
+  // Dynamically extract available years across all 3 state dates (Activo, Generado, De baja)
+  const anioOptions = useMemo<MultiSelectOption[]>(() => {
+    const matchingPacientes = getFilteredPacientes(pacientes, {
+      ...filters,
+      selectedAnios: [],
+    });
+    const years = new Set<string>();
+    const sourceList = matchingPacientes.length > 0 ? matchingPacientes : pacientes;
+    sourceList.forEach((p) => {
+      getAllPacienteValidYears(p).forEach((yr) => years.add(yr));
+    });
+    filters.selectedAnios.forEach((yr) => {
+      if (yr) years.add(yr);
+    });
+    return Array.from(years)
+      .sort((a, b) => a.localeCompare(b, "es", { numeric: true }))
+      .map((yr) => ({ value: yr, label: yr }));
+  }, [pacientes, filters]);
+
+  // Spanish months strictly in chronological order (Enero .. Diciembre)
+  const mesOptions = useMemo<MultiSelectOption[]>(
+    () => SPANISH_MONTHS.map((m) => ({ value: m.value, label: m.label })),
+    []
+  );
 
   const activePjs = useMemo(
     () => getCascadingOptions("selectedPjs", "pjsId", "pjsLabel", "pjs"),
@@ -193,8 +206,8 @@ export default function CompactFilters({
       filters.selectedDistribuidor.length > 0 ||
       filters.selectedIndicacion.length > 0 ||
       filters.selectedDosis.length > 0 ||
-      filters.fechaIngresoDesde !== "" ||
-      filters.fechaIngresoHasta !== ""
+      filters.selectedAnios.length > 0 ||
+      filters.selectedMeses.length > 0
     );
   }, [filters]);
 
@@ -211,47 +224,20 @@ export default function CompactFilters({
     if (filters.selectedDistribuidor.length > 0) count++;
     if (filters.selectedIndicacion.length > 0) count++;
     if (filters.selectedDosis.length > 0) count++;
+    if (filters.selectedAnios.length > 0) count++;
+    if (filters.selectedMeses.length > 0) count++;
     return count;
   }, [filters]);
 
   const handleClearFilters = () => {
-    setDateRangeError(null);
     onChange({ ...INITIAL_FILTERS });
   };
 
-  const handleClearDateRange = () => {
-    setDateRangeError(null);
+  const handleClearPeriodFilters = () => {
     onChange({
       ...filters,
-      fechaIngresoDesde: "",
-      fechaIngresoHasta: "",
-    });
-  };
-
-  const handleDateChange = (
-    field: "fechaIngresoDesde" | "fechaIngresoHasta",
-    rawValue: string,
-    badInput?: boolean
-  ) => {
-    if (badInput) {
-      setDateRangeError("La fecha ingresada no es válida. Utilice el formato DD/MM/AAAA.");
-      return;
-    }
-
-    const nextDesde = field === "fechaIngresoDesde" ? rawValue : filters.fechaIngresoDesde;
-    const nextHasta = field === "fechaIngresoHasta" ? rawValue : filters.fechaIngresoHasta;
-
-    if (nextDesde && nextHasta && nextDesde > nextHasta) {
-      setDateRangeError(
-        `La fecha de ingreso desde (${formatYMDToDMY(nextDesde)}) no puede ser posterior a la fecha de ingreso hasta (${formatYMDToDMY(nextHasta)}).`
-      );
-      return;
-    }
-
-    setDateRangeError(null);
-    onChange({
-      ...filters,
-      [field]: rawValue,
+      selectedAnios: [],
+      selectedMeses: [],
     });
   };
 
@@ -262,93 +248,41 @@ export default function CompactFilters({
     });
   };
 
-  const renderDateRangeRow = () => (
+  const renderPeriodFiltersRow = () => (
     <div className="pt-2 border-t border-slate-100">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2 lg:gap-4 flex-1">
-          {/* Fecha de ingreso desde */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
-            <label
-              htmlFor="filter-fecha-ingreso-desde"
-              className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Calendar className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-              <span>Fecha de ingreso desde:</span>
-            </label>
-            <div className="flex items-center gap-1.5">
-              <input
-                id="filter-fecha-ingreso-desde"
-                type="date"
-                lang="es-PE"
-                value={filters.fechaIngresoDesde}
-                max={filters.fechaIngresoHasta || undefined}
-                onChange={(e) => handleDateChange("fechaIngresoDesde", e.target.value, e.target.validity.badInput)}
-                aria-label="Fecha de ingreso desde"
-                className={`w-full sm:w-auto text-slate-700 bg-slate-50 border rounded-lg px-2 py-1 text-xs h-8 focus:bg-white focus:outline-none focus:ring-1 font-medium cursor-pointer ${
-                  dateRangeError
-                    ? "border-rose-400 focus:ring-rose-500"
-                    : "border-slate-200 focus:ring-emerald-500"
-                }`}
-              />
-              {filters.fechaIngresoDesde && (
-                <span className="text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 rounded px-1.5 py-0.5 whitespace-nowrap">
-                  {formatYMDToDMY(filters.fechaIngresoDesde)}
-                </span>
-              )}
-            </div>
-          </div>
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1">
+          <MultiSelectFilter
+            id="filter-anio-select"
+            label="Años"
+            allLabel="Todos"
+            options={anioOptions}
+            selected={filters.selectedAnios}
+            onChange={(vals) => updateKey("selectedAnios", vals)}
+          />
 
-          {/* Fecha de ingreso hasta */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
-            <label
-              htmlFor="filter-fecha-ingreso-hasta"
-              className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Calendar className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-              <span>Fecha de ingreso hasta:</span>
-            </label>
-            <div className="flex items-center gap-1.5">
-              <input
-                id="filter-fecha-ingreso-hasta"
-                type="date"
-                lang="es-PE"
-                value={filters.fechaIngresoHasta}
-                min={filters.fechaIngresoDesde || undefined}
-                onChange={(e) => handleDateChange("fechaIngresoHasta", e.target.value, e.target.validity.badInput)}
-                aria-label="Fecha de ingreso hasta"
-                className={`w-full sm:w-auto text-slate-700 bg-slate-50 border rounded-lg px-2 py-1 text-xs h-8 focus:bg-white focus:outline-none focus:ring-1 font-medium cursor-pointer ${
-                  dateRangeError
-                    ? "border-rose-400 focus:ring-rose-500"
-                    : "border-slate-200 focus:ring-emerald-500"
-                }`}
-              />
-              {filters.fechaIngresoHasta && (
-                <span className="text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 rounded px-1.5 py-0.5 whitespace-nowrap">
-                  {formatYMDToDMY(filters.fechaIngresoHasta)}
-                </span>
-              )}
-            </div>
-          </div>
+          <MultiSelectFilter
+            id="filter-mes-select"
+            label="Meses"
+            allLabel="Todos"
+            options={mesOptions}
+            selected={filters.selectedMeses}
+            onChange={(vals) => updateKey("selectedMeses", vals)}
+          />
         </div>
 
-        {(filters.fechaIngresoDesde || filters.fechaIngresoHasta) && (
+        {(filters.selectedAnios.length > 0 || filters.selectedMeses.length > 0) && (
           <button
             type="button"
-            onClick={handleClearDateRange}
+            onClick={handleClearPeriodFilters}
             className="h-8 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-800 text-[11px] font-semibold rounded-lg inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap self-start md:self-auto"
-            title="Limpiar rango de fechas de ingreso"
+            title="Limpiar selección de años y meses"
           >
             <X className="h-3 w-3" />
-            <span>Limpiar fechas</span>
+            <span>Limpiar período</span>
           </button>
         )}
       </div>
-
-      {dateRangeError && (
-        <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">
-          {dateRangeError}
-        </p>
-      )}
     </div>
   );
 
@@ -502,10 +436,10 @@ export default function CompactFilters({
           </button>
         </div>
 
-        {/* Permanently visible unified filters area (all 11 categorical multi-selects + date range) */}
+        {/* Permanently visible unified filters area (all 11 categorical multi-selects + Años & Meses) */}
         <div className="bg-slate-50/50 border border-slate-150 rounded-xl p-2.5 space-y-2.5">
           {renderMultiSelectFiltersGrid(true)}
-          {renderDateRangeRow()}
+          {renderPeriodFiltersRow()}
         </div>
       </div>
     );
@@ -576,8 +510,8 @@ export default function CompactFilters({
         )}
       </div>
 
-      {/* Fecha de ingreso range filter row */}
-      <div className="mt-2">{renderDateRangeRow()}</div>
+      {/* Multi-select Años & Meses filter row */}
+      <div className="mt-2">{renderPeriodFiltersRow()}</div>
 
       {/* Advanced Collapsible filters (Estado + 9 catalog multi-selects) */}
       {isExpanded && (
@@ -588,3 +522,4 @@ export default function CompactFilters({
     </div>
   );
 }
+

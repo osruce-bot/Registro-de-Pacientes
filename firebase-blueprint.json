@@ -28,9 +28,14 @@
         "dosisId": { "type": "string", "description": "ID de la dosis" },
         "dosisLabel": { "type": "string", "description": "Nombre o valor de la dosis" },
         "notesEncrypted": { "type": "string", "description": "Notas adicionales sensibles, encriptadas con clave clínica" },
+        "lineaTratamiento": { "type": "string", "description": "Línea de tratamiento" },
+        "fechaIngreso": { "type": "string", "description": "Fecha de estado Activo" },
+        "fechaGenerado": { "type": "string", "description": "Fecha de estado Generado" },
+        "fechaBaja": { "type": "string", "description": "Fecha de estado De baja" },
+        "estado": { "type": "string", "enum": ["Activo", "Generado", "De baja"], "description": "Estado actual del registro" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Fecha de creación del registro" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Fecha de actualización de la información" },
-        "status": { "type": "string", "enum": ["active", "inactive"], "description": "Estado activo o inactivo del registro" }
+        "status": { "type": "string", "enum": ["active", "generado", "inactive"], "description": "Estado activo, generado o inactivo del registro" }
       },
       "required": ["id", "nombre", "apellido"]
     },

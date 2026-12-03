@@ -1,5 +1,13 @@
 import React, { useState, useRef } from "react";
-import { Paciente, LookupItem, LookupType } from "../types";
+import {
+  Paciente,
+  PacienteEstado,
+  PACIENTE_ESTADOS,
+  LookupItem,
+  LookupType,
+  getTodayLocalYMD,
+  statusFromEstado,
+} from "../types";
 import { encryptText } from "../encryptUtils";
 import { ShieldAlert, PlusCircle, CheckCircle2, Lock, Eye, EyeOff } from "lucide-react";
 import { formatDateToDMY } from "./PatientsTable";
@@ -12,7 +20,10 @@ interface NuevoRegistroProps {
 }
 
 type NuevoRegistroField =
+  | "estado"
   | "fechaIngreso"
+  | "fechaGenerado"
+  | "fechaBaja"
   | "pjsId"
   | "ciudadId"
   | "medicoId"
@@ -38,6 +49,7 @@ function isValidDateString(dateStr: string): boolean {
 
 export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }: NuevoRegistroProps) {
   // Input fields
+  const [estado, setEstado] = useState<PacienteEstado>("Activo");
   const [pjsId, setPjsId] = useState("");
   const [ciudadId, setCiudadId] = useState("");
   const [medicoId, setMedicoId] = useState("");
@@ -49,7 +61,9 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
   const [indicacionId, setIndicacionId] = useState("");
   const [dosisId, setDosisId] = useState("");
   const [lineaTratamiento, setLineaTratamiento] = useState("1era Línea");
-  const [fechaIngreso, setFechaIngreso] = useState("");
+  const [fechaIngreso, setFechaIngreso] = useState(() => getTodayLocalYMD());
+  const [fechaGenerado, setFechaGenerado] = useState("");
+  const [fechaBaja, setFechaBaja] = useState("");
 
   // UI state
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -57,6 +71,30 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
   const [showKeyInfo, setShowKeyInfo] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<NuevoRegistroField, boolean>>>({});
   const fechaIngresoRef = useRef<HTMLInputElement>(null);
+  const fechaGeneradoRef = useRef<HTMLInputElement>(null);
+  const fechaBajaRef = useRef<HTMLInputElement>(null);
+
+  const handleEstadoChange = (nextEstado: PacienteEstado) => {
+    setEstado(nextEstado);
+    clearFieldError("estado");
+    const todayYMD = getTodayLocalYMD();
+    if (nextEstado === "Activo") {
+      if (!fechaIngreso.trim()) {
+        setFechaIngreso(todayYMD);
+      }
+      clearFieldError("fechaIngreso");
+    } else if (nextEstado === "Generado") {
+      if (!fechaGenerado.trim()) {
+        setFechaGenerado(todayYMD);
+      }
+      clearFieldError("fechaGenerado");
+    } else if (nextEstado === "De baja") {
+      if (!fechaBaja.trim()) {
+        setFechaBaja(todayYMD);
+      }
+      clearFieldError("fechaBaja");
+    }
+  };
 
   const clearFieldError = (field: NuevoRegistroField) => {
     setFieldErrors((prev) => {
@@ -97,9 +135,30 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
 
     const errors: Partial<Record<NuevoRegistroField, boolean>> = {};
 
-    if (fechaIngresoRef.current?.validity?.badInput || !isValidDateString(fechaIngreso)) {
+    if (!PACIENTE_ESTADOS.includes(estado)) {
+      errors.estado = true;
+    }
+
+    if (fechaIngresoRef.current?.validity?.badInput || (fechaIngreso.trim() !== "" && !isValidDateString(fechaIngreso))) {
       errors.fechaIngreso = true;
     }
+    if (fechaGeneradoRef.current?.validity?.badInput || (fechaGenerado.trim() !== "" && !isValidDateString(fechaGenerado))) {
+      errors.fechaGenerado = true;
+    }
+    if (fechaBajaRef.current?.validity?.badInput || (fechaBaja.trim() !== "" && !isValidDateString(fechaBaja))) {
+      errors.fechaBaja = true;
+    }
+
+    if (estado === "Activo" && !isValidDateString(fechaIngreso)) {
+      errors.fechaIngreso = true;
+    }
+    if (estado === "Generado" && !isValidDateString(fechaGenerado)) {
+      errors.fechaGenerado = true;
+    }
+    if (estado === "De baja" && !isValidDateString(fechaBaja)) {
+      errors.fechaBaja = true;
+    }
+
     if (!pjsId || !getActiveOptions("pjs").some(o => o.id === pjsId)) {
       errors.pjsId = true;
     }
@@ -186,10 +245,13 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
       dosisLabel,
       notesEncrypted: "",
       lineaTratamiento,
-      fechaIngreso: formatDateToDMY(fechaIngreso),
+      fechaIngreso: fechaIngreso ? formatDateToDMY(fechaIngreso) : "",
+      fechaGenerado: fechaGenerado ? formatDateToDMY(fechaGenerado) : "",
+      fechaBaja: fechaBaja ? formatDateToDMY(fechaBaja) : "",
+      estado,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      status: "active"
+      status: statusFromEstado(estado)
     };
 
     try {
@@ -201,6 +263,7 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
         });
         setFieldErrors({});
         // Clear main fields
+        setEstado("Activo");
         setPjsId("");
         setCiudadId("");
         setMedicoId("");
@@ -212,8 +275,10 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
         setDosisId("");
         setLineaTratamiento("1era Línea");
         
-        // Reset to empty for next record
-        setFechaIngreso("");
+        // Reset dates for next record
+        setFechaIngreso(getTodayLocalYMD());
+        setFechaGenerado("");
+        setFechaBaja("");
       } else {
         setMsg({
           type: "error",
@@ -286,16 +351,39 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
           <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-4">1. Parámetros Clínicos de Actividad</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
             
-            {/* Fecha de Ingreso */}
+            {/* Estado del Registro */}
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${fieldErrors.estado ? "text-rose-600 font-semibold" : "text-slate-600"}`} htmlFor="field-estado">
+                Estado del Registro *
+              </label>
+              <select
+                id="field-estado"
+                required
+                value={estado}
+                onChange={(e) => handleEstadoChange(e.target.value as PacienteEstado)}
+                aria-invalid={Boolean(fieldErrors.estado)}
+                className={`w-full rounded-lg px-3 py-2 text-sm focus:bg-white focus:outline-none focus:ring-2 font-medium cursor-pointer border ${
+                  fieldErrors.estado
+                    ? "text-rose-900 bg-rose-50/50 border-rose-500 focus:ring-rose-500/20 focus:border-rose-500"
+                    : "text-slate-800 bg-slate-50 border-slate-200 focus:ring-emerald-500/10 focus:border-emerald-500"
+                }`}
+              >
+                <option value="Activo">Activo</option>
+                <option value="Generado">Generado</option>
+                <option value="De baja">De baja</option>
+              </select>
+            </div>
+
+            {/* Fecha de Activo */}
             <div>
               <label className={`block text-xs font-medium mb-1.5 ${fieldErrors.fechaIngreso ? "text-rose-600 font-semibold" : "text-slate-600"}`} htmlFor="field-fecha-ingreso">
-                Fecha de Ingreso *
+                Fecha de Activo {estado === "Activo" ? "*" : "(Opcional)"}
               </label>
               <input
                 ref={fechaIngresoRef}
                 id="field-fecha-ingreso"
                 type="date"
-                required
+                required={estado === "Activo"}
                 value={fechaIngreso}
                 onChange={(e) => {
                   setFechaIngreso(e.target.value);
@@ -304,6 +392,54 @@ export default function NuevoRegistro({ lookups, onAddPaciente, encryptionKey }:
                 aria-invalid={Boolean(fieldErrors.fechaIngreso)}
                 className={`w-full rounded-lg px-3 py-2 text-sm focus:bg-white focus:outline-none focus:ring-2 cursor-pointer border ${
                   fieldErrors.fechaIngreso
+                    ? "text-rose-900 bg-rose-50/50 border-rose-500 focus:ring-rose-500/20 focus:border-rose-500"
+                    : "text-slate-800 bg-slate-50 border-slate-200 focus:ring-emerald-500/10 focus:border-emerald-500"
+                }`}
+              />
+            </div>
+
+            {/* Fecha de Generado */}
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${fieldErrors.fechaGenerado ? "text-rose-600 font-semibold" : "text-slate-600"}`} htmlFor="field-fecha-generado">
+                Fecha de Generado {estado === "Generado" ? "*" : "(Opcional)"}
+              </label>
+              <input
+                ref={fechaGeneradoRef}
+                id="field-fecha-generado"
+                type="date"
+                required={estado === "Generado"}
+                value={fechaGenerado}
+                onChange={(e) => {
+                  setFechaGenerado(e.target.value);
+                  clearFieldError("fechaGenerado");
+                }}
+                aria-invalid={Boolean(fieldErrors.fechaGenerado)}
+                className={`w-full rounded-lg px-3 py-2 text-sm focus:bg-white focus:outline-none focus:ring-2 cursor-pointer border ${
+                  fieldErrors.fechaGenerado
+                    ? "text-rose-900 bg-rose-50/50 border-rose-500 focus:ring-rose-500/20 focus:border-rose-500"
+                    : "text-slate-800 bg-slate-50 border-slate-200 focus:ring-emerald-500/10 focus:border-emerald-500"
+                }`}
+              />
+            </div>
+
+            {/* Fecha de Baja */}
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${fieldErrors.fechaBaja ? "text-rose-600 font-semibold" : "text-slate-600"}`} htmlFor="field-fecha-baja">
+                Fecha de Baja {estado === "De baja" ? "*" : "(Opcional)"}
+              </label>
+              <input
+                ref={fechaBajaRef}
+                id="field-fecha-baja"
+                type="date"
+                required={estado === "De baja"}
+                value={fechaBaja}
+                onChange={(e) => {
+                  setFechaBaja(e.target.value);
+                  clearFieldError("fechaBaja");
+                }}
+                aria-invalid={Boolean(fieldErrors.fechaBaja)}
+                className={`w-full rounded-lg px-3 py-2 text-sm focus:bg-white focus:outline-none focus:ring-2 cursor-pointer border ${
+                  fieldErrors.fechaBaja
                     ? "text-rose-900 bg-rose-50/50 border-rose-500 focus:ring-rose-500/20 focus:border-rose-500"
                     : "text-slate-800 bg-slate-50 border-slate-200 focus:ring-emerald-500/10 focus:border-emerald-500"
                 }`}

@@ -21,6 +21,9 @@ const RGB = {
   emerald: [16, 185, 129] as [number, number, number],
   emeraldDark: [6, 95, 70] as [number, number, number],
   emeraldBg: [236, 253, 245] as [number, number, number],
+  amber: [217, 119, 6] as [number, number, number],
+  amberDark: [146, 64, 14] as [number, number, number],
+  amberBg: [254, 243, 199] as [number, number, number],
   rose: [239, 68, 68] as [number, number, number],
   roseDark: [153, 27, 27] as [number, number, number],
   roseBg: [254, 242, 242] as [number, number, number],
@@ -69,7 +72,6 @@ function wrapTextSafe(doc: jsPDF, text: string, maxWidth: number): string[] {
   if (!clean) return [""];
   const w = Math.max(4, maxWidth);
   const lines = doc.splitTextToSize(clean, w) as string[];
-  // Ensure no single unbroken token overflows width
   const safeLines: string[] = [];
   for (const line of lines) {
     if (doc.getTextWidth(line) <= w + 0.5) {
@@ -147,7 +149,6 @@ function drawPaginatedTable<T>(doc: jsPDF, startY: number, opts: TableOptions<T>
   const minRowH = opts.minRowHeightMm ?? 5.4;
   const totalWidth = opts.columns.reduce((acc, c) => acc + c.width, 0);
 
-  // Measure column headers height once
   doc.setFont("helvetica", "bold");
   doc.setFontSize(headerFontSize);
   const headerWrappedCols = opts.columns.map((col) => wrapTextSafe(doc, col.header, col.width - 2));
@@ -186,7 +187,6 @@ function drawPaginatedTable<T>(doc: jsPDF, startY: number, opts: TableOptions<T>
     return curY + colHeaderH;
   };
 
-  // Ensure section bar + column header + at least 1 data row fit on current page
   const minRequiredForStart = (opts.sectionTitle ? 6.2 : 0) + colHeaderH + minRowH + 2;
   if (y + minRequiredForStart > MAX_CONTENT_Y) {
     doc.addPage();
@@ -207,7 +207,6 @@ function drawPaginatedTable<T>(doc: jsPDF, startY: number, opts: TableOptions<T>
     const maxLines = Math.max(1, ...wrappedCells.map((l) => l.length));
     const rowH = Math.max(minRowH, maxLines * lineHeightMm + 2.2);
 
-    // Page break with automatic repeating headers
     if (y + rowH > MAX_CONTENT_Y) {
       doc.addPage();
       y = drawBanner(
@@ -324,13 +323,11 @@ function drawPieOrDonutChart(
         const a = startAngle + (sweep * i) / steps;
         pts.push([cx + Math.cos(a) * radius, cy + Math.sin(a) * radius]);
       }
-      // Draw triangle fan segments to form clean filled sector
       for (let i = 1; i < pts.length - 1; i++) {
         doc.triangle(pts[0][0], pts[0][1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], "F");
       }
       startAngle += sweep;
     });
-    // Donut center hole for clean modern presentation
     doc.setFillColor(...RGB.white);
     doc.circle(cx, cy, 7.5, "F");
     doc.setFont("helvetica", "bold");
@@ -339,7 +336,6 @@ function drawPieOrDonutChart(
     doc.text(String(total), cx, cy + 1, { align: "center" });
   }
 
-  // Right-side legend inside card
   let ly = y + 18;
   const lx = x + 56;
   slices.forEach((s) => {
@@ -442,7 +438,6 @@ function drawVerticalColumnChart(
   const plotH = h - 24;
   const maxVal = Math.max(1, ...items.map((i) => i.count));
 
-  // Gridlines
   doc.setDrawColor(...RGB.slate200);
   for (let g = 0; g <= 3; g++) {
     const gy = plotY + (plotH * g) / 3;
@@ -503,7 +498,7 @@ function drawLineEvolutionChart(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.2);
   doc.setTextColor(...RGB.slate700);
-  doc.text("Ingresos", x + w - 54, y + 4.5);
+  doc.text("Registros", x + w - 54, y + 4.5);
 
   doc.setFillColor(...RGB.navy);
   doc.rect(x + w - 34, y + 2.2, 3, 2.5, "F");
@@ -513,7 +508,7 @@ function drawLineEvolutionChart(
     doc.setFont("helvetica", "italic");
     doc.setFontSize(7.5);
     doc.setTextColor(...RGB.slate500);
-    doc.text("Sin fechas de ingreso suficientes para serie temporal.", x + w / 2, y + h / 2, { align: "center" });
+    doc.text("Sin fechas suficientes para el estado seleccionado.", x + w / 2, y + h / 2, { align: "center" });
     return;
   }
 
@@ -521,7 +516,7 @@ function drawLineEvolutionChart(
   const plotY = y + 12;
   const plotW = w - 18;
   const plotH = h - 24;
-  const maxVal = Math.max(1, ...points.map((p) => Math.max(p.ingresos, p.acumulado)));
+  const maxVal = Math.max(1, ...points.map((p) => Math.max(p.registros, p.acumulado)));
 
   doc.setDrawColor(...RGB.slate200);
   for (let g = 0; g <= 3; g++) {
@@ -549,18 +544,18 @@ function drawLineEvolutionChart(
     doc.circle(px, py, 0.9, "F");
   });
 
-  // Draw Ingresos line (emerald)
+  // Draw Registros line (emerald)
   doc.setDrawColor(...RGB.emerald);
   doc.setLineWidth(0.55);
   for (let i = 0; i < points.length - 1; i++) {
-    const [x1, y1] = getCoord(i, points[i].ingresos);
-    const [x2, y2] = getCoord(i + 1, points[i + 1].ingresos);
+    const [x1, y1] = getCoord(i, points[i].registros);
+    const [x2, y2] = getCoord(i + 1, points[i + 1].registros);
     doc.line(x1, y1, x2, y2);
   }
 
   const labelEvery = Math.max(1, Math.ceil(points.length / 8));
   points.forEach((pt, idx) => {
-    const [px, py] = getCoord(idx, pt.ingresos);
+    const [px, py] = getCoord(idx, pt.registros);
     doc.setFillColor(...RGB.emerald);
     doc.circle(px, py, 1, "F");
 
@@ -574,7 +569,7 @@ function drawLineEvolutionChart(
         doc.setFont("helvetica", "bold");
         doc.setFontSize(5.8);
         doc.setTextColor(...RGB.emeraldDark);
-        doc.text(String(pt.ingresos), px, py - 1.8, { align: "center" });
+        doc.text(String(pt.registros), px, py - 1.8, { align: "center" });
       }
     }
   });
@@ -583,7 +578,7 @@ function drawLineEvolutionChart(
 
 /**
  * Generates an executive, multi-page A4 Landscape PDF report matching 100% of the
- * structure, metrics, tables, filters, and anonymized patient rows of the Excel workbook.
+ * structure, metrics, 3 states, 3 independent dates, filters, and anonymized rows of the Excel workbook.
  */
 export function generatePatientPdfReport(
   data: PatientReportData,
@@ -629,22 +624,31 @@ export function generatePatientPdfReport(
   doc.text(data.statusFilterLabel, MARGIN_X + 185, y + 10.2);
   y += 16;
 
-  // 4 Visual KPI Cards
+  // 4 Visual KPI Cards covering all 3 states + Total
   const kpiCards = [
     {
       title: "PACIENTES ACTIVOS",
       val: formatNumber(data.activos),
       pct: `${data.rateActivos}%`,
-      sub: "En tratamiento actual",
+      sub: "Estado Activo",
       bg: RGB.emeraldBg,
       border: RGB.emerald,
       color: RGB.emeraldDark,
     },
     {
-      title: "RETIRADOS / BAJAS",
+      title: "PACIENTES GENERADOS",
+      val: formatNumber(data.generados),
+      pct: `${data.rateGenerados}%`,
+      sub: "Estado Generado",
+      bg: RGB.amberBg,
+      border: RGB.amber,
+      color: RGB.amberDark,
+    },
+    {
+      title: "PACIENTES DE BAJA",
       val: formatNumber(data.bajas),
       pct: `${data.rateBajas}%`,
-      sub: "Suspensiones registradas",
+      sub: "Estado De baja",
       bg: RGB.roseBg,
       border: RGB.rose,
       color: RGB.roseDark,
@@ -653,19 +657,10 @@ export function generatePatientPdfReport(
       title: "TOTAL ANALIZADOS",
       val: formatNumber(data.total),
       pct: data.total > 0 ? "100%" : "0%",
-      sub: "Población filtrada evaluada",
+      sub: "Base filtrada evaluada",
       bg: RGB.slate50,
       border: RGB.navy,
       color: RGB.navy,
-    },
-    {
-      title: "PERMANENCIA PROMEDIO",
-      val: formatNumber(data.avgMonths, 1),
-      pct: "meses",
-      sub: "Meses desde ingreso",
-      bg: RGB.formulaBg,
-      border: RGB.sky,
-      color: RGB.formulaText,
     },
   ];
 
@@ -723,9 +718,10 @@ export function generatePatientPdfReport(
     ],
   });
 
-  // Executive Summary of Results (same 8 rows as Excel Hoja 1)
+  // Executive Summary of Results (same 9 rows as Excel Hoja 1)
   const summaryHighlights = [
     { label: "Registros totales analizados", value: formatNumber(data.total) },
+    { label: "Permanencia promedio (meses según estado)", value: `${formatNumber(data.avgMonths, 1)} meses` },
     { label: "Sector Público (cantidad)", value: formatNumber(data.publicoCount) },
     { label: "Sector Privado (cantidad)", value: formatNumber(data.privadoCount) },
     { label: "Pacientes en 1era Línea", value: formatNumber(data.l1Count) },
@@ -795,9 +791,9 @@ export function generatePatientPdfReport(
   const dashCards = [
     { label: "TOTAL REGISTROS", val: formatNumber(data.total), sub: "Base filtrada", bg: RGB.slate50, border: RGB.navy, color: RGB.navy },
     { label: "ACTIVOS", val: formatNumber(data.activos), sub: `${data.rateActivos}% del total`, bg: RGB.emeraldBg, border: RGB.emerald, color: RGB.emeraldDark },
-    { label: "DADOS DE BAJA", val: formatNumber(data.bajas), sub: `${data.rateBajas}% del total`, bg: RGB.roseBg, border: RGB.rose, color: RGB.roseDark },
+    { label: "GENERADOS", val: formatNumber(data.generados), sub: `${data.rateGenerados}% del total`, bg: RGB.amberBg, border: RGB.amber, color: RGB.amberDark },
+    { label: "DE BAJA", val: formatNumber(data.bajas), sub: `${data.rateBajas}% del total`, bg: RGB.roseBg, border: RGB.rose, color: RGB.roseDark },
     { label: "% SECTOR PÚBLICO", val: `${data.pubRate}%`, sub: `${data.publicoCount} pacientes`, bg: RGB.formulaBg, border: RGB.sky, color: RGB.formulaText },
-    { label: "% 1ERA LÍNEA", val: `${data.l1Rate}%`, sub: `${data.l1Count} pacientes`, bg: RGB.slate50, border: RGB.navy, color: RGB.navy },
     { label: "PERMANENCIA MEDIA", val: formatNumber(data.avgMonths, 1), sub: "Meses promedio", bg: RGB.formulaBg, border: RGB.sky, color: RGB.formulaText },
   ];
 
@@ -863,7 +859,7 @@ export function generatePatientPdfReport(
     y,
     chartW,
     chartH,
-    "Evolución Temporal de Ingresos Mensuales",
+    "Evolución Temporal por Fecha de Estado (Mensual)",
     data.evolucionMensual
   );
   y += chartH + 4;
@@ -880,7 +876,7 @@ export function generatePatientPdfReport(
   });
 
   // =========================================================================
-  // SECCIÓN 3 – INDICADORES KPI (Matches Excel Hoja 3)
+  // SECCIÓN 3 – INDICADORES KPI (Matches Excel Hoja 3 - 14 KPIs)
   // =========================================================================
   doc.addPage();
   y = drawBanner(
@@ -906,7 +902,7 @@ export function generatePatientPdfReport(
         header: "Resultado",
         width: 22,
         align: "right",
-        getValue: (k) => (k.codigo === "KPI-09" ? formatNumber(k.resultado, 1) : formatNumber(k.resultado)),
+        getValue: (k) => (k.codigo === "KPI-10" ? formatNumber(k.resultado, 1) : formatNumber(k.resultado)),
         getStyle: () => ({ bold: true, textColor: RGB.formulaText, fillColor: RGB.formulaBg }),
       },
       { header: "Unidad de Medida", width: 24, align: "center", getValue: (k) => k.unidad, getStyle: () => ({ textColor: RGB.slate500 }) },
@@ -937,14 +933,16 @@ export function generatePatientPdfReport(
     col3: string;
     col4?: string;
     col5?: string;
+    col6?: string;
     role?: "subtotal" | "total" | null;
     labelColor?: [number, number, number];
   }
 
-  // Table 1: Distribución por Estado
+  // Table 1: Distribución por Estado (3 states)
   const t1Rows: StatRow[] = [
     { label: "Activo", col2: formatNumber(data.activos), col3: `${Math.round(data.rateActivosRatio * 100)}%`, labelColor: RGB.emeraldDark },
-    { label: "Dado de baja", col2: formatNumber(data.bajas), col3: `${Math.round(data.rateBajasRatio * 100)}%`, labelColor: RGB.roseDark },
+    { label: "Generado", col2: formatNumber(data.generados), col3: `${Math.round(data.rateGeneradosRatio * 100)}%`, labelColor: RGB.amberDark },
+    { label: "De baja", col2: formatNumber(data.bajas), col3: `${Math.round(data.rateBajasRatio * 100)}%`, labelColor: RGB.roseDark },
     { label: "Total General", col2: formatNumber(data.total), col3: data.total > 0 ? "100%" : "0%", role: "total" },
   ];
   y = drawPaginatedTable(doc, y, {
@@ -1093,7 +1091,7 @@ export function generatePatientPdfReport(
   drawStatCategoryTable("8. CANALES DE DISPENSACIÓN", "CANAL DE DISPENSACIÓN", data.allDispensaciones.slice(0, 10), false);
   drawStatCategoryTable("9. DISTRIBUIDORES DE ABASTECIMIENTO", "DISTRIBUIDOR", data.allDistribuidores.slice(0, 10), false);
 
-  // Table 10: Evolución temporal mensual
+  // Table 10: Evolución temporal mensual por fecha de estado
   const tempPoints =
     data.evolucionMensual.length > 0
       ? data.evolucionMensual
@@ -1103,55 +1101,59 @@ export function generatePatientPdfReport(
             year: data.generatedAt.getFullYear(),
             month: data.generatedAt.getMonth() + 1,
             label: `${String(data.generatedAt.getMonth() + 1).padStart(2, "0")}/${data.generatedAt.getFullYear()}`,
-            ingresos: 0,
+            registros: 0,
+            generados: 0,
             bajas: 0,
             acumulado: 0,
             pct: 0,
           },
         ];
-  const totalDatedIng = tempPoints.reduce((a, p) => a + p.ingresos, 0);
+  const totalDatedReg = tempPoints.reduce((a, p) => a + p.registros, 0);
+  const totalDatedGen = tempPoints.reduce((a, p) => a + p.generados, 0);
   const totalDatedBajas = tempPoints.reduce((a, p) => a + p.bajas, 0);
   const t10Rows: StatRow[] = [
     ...tempPoints.map((pt) => ({
       label: pt.label,
-      col2: formatNumber(pt.ingresos),
-      col3: `${data.total > 0 ? Math.round((pt.ingresos / data.total) * 100) : 0}%`,
+      col2: formatNumber(pt.registros),
+      col3: `${data.total > 0 ? Math.round((pt.registros / data.total) * 100) : 0}%`,
       col4: formatNumber(pt.acumulado),
-      col5: formatNumber(pt.bajas),
+      col5: formatNumber(pt.generados),
+      col6: formatNumber(pt.bajas),
     })),
     {
       label: "Total Período",
-      col2: formatNumber(totalDatedIng),
-      col3: totalDatedIng > 0 ? "100%" : "0%",
-      col4: formatNumber(totalDatedIng),
-      col5: formatNumber(totalDatedBajas),
+      col2: formatNumber(totalDatedReg),
+      col3: totalDatedReg > 0 ? "100%" : "0%",
+      col4: formatNumber(totalDatedReg),
+      col5: formatNumber(totalDatedGen),
+      col6: formatNumber(totalDatedBajas),
       role: "total",
     },
   ];
   y = drawPaginatedTable(doc, y, {
-    sectionTitle: "10. EVOLUCIÓN TEMPORAL DE INGRESOS (POR MES)",
+    sectionTitle: "10. EVOLUCIÓN TEMPORAL POR FECHA DE ESTADO (POR MES)",
     sectionHeaderTitle: "ANÁLISIS ESTADÍSTICO CONSOLIDADO",
     sectionHeaderSubtitle: estSubtitle,
     sectionRightLabel: rightDate,
     rows: t10Rows,
     isTotalRow: (r) => r.role ?? null,
     columns: [
-      { header: "PERÍODO (MM/AAAA)", width: 69, align: "center", getValue: (r) => r.label, getStyle: () => ({ bold: true }) },
-      { header: "INGRESOS DEL MES", width: 50, align: "right", getValue: (r) => r.col2 },
-      { header: "% DEL TOTAL", width: 50, align: "right", getValue: (r) => r.col3 },
-      { header: "ACUMULADO", width: 50, align: "right", getValue: (r) => r.col4 || "0" },
-      { header: "BAJAS DEL MES", width: 50, align: "right", getValue: (r) => r.col5 || "0" },
+      { header: "PERÍODO (MM/AAAA)", width: 64, align: "center", getValue: (r) => r.label, getStyle: () => ({ bold: true }) },
+      { header: "REGISTROS DEL MES", width: 41, align: "right", getValue: (r) => r.col2 },
+      { header: "% DEL TOTAL", width: 41, align: "right", getValue: (r) => r.col3 },
+      { header: "ACUMULADO", width: 41, align: "right", getValue: (r) => r.col4 || "0" },
+      { header: "GENERADOS DEL MES", width: 41, align: "right", getValue: (r) => r.col5 || "0" },
+      { header: "BAJAS DEL MES", width: 41, align: "right", getValue: (r) => r.col6 || "0" },
     ],
   });
 
   // =========================================================================
-  // SECCIÓN 5 – DATOS ANALIZADOS (Exact 16 columns & rows as Excel Hoja 5)
+  // SECCIÓN 5 – DATOS ANALIZADOS (Exact 17 columns & rows as Excel Hoja 5)
   // =========================================================================
   doc.addPage();
   const datosSub = `${data.organization}  |  Estado: ${data.statusFilterLabel}  |  Información anonimizada`;
   y = drawBanner(doc, "DATOS ANALIZADOS — REGISTROS DE PACIENTES FILTRADOS", datosSub, rightStat);
 
-  // Confidentiality banner matching Excel Hoja 5 Row 4
   doc.setFillColor(...RGB.slate50);
   doc.setDrawColor(...RGB.slate200);
   doc.rect(MARGIN_X, y, CONTENT_W, 6.2, "FD");
@@ -1159,7 +1161,7 @@ export function generatePatientPdfReport(
   doc.setFontSize(6.6);
   doc.setTextColor(...RGB.slate700);
   doc.text(
-    "Nota de confidencialidad: Los datos personales identificables y las notas clínicas cifradas han sido excluidos/anonimizados conforme a los permisos de acceso vigentes.",
+    "Nota de confidencialidad: Los datos personales identificables y las notas clínicas cifradas han sido excluidos. Se muestran las tres fechas independientes (Activo, Generado, De baja).",
     MARGIN_X + 2.5,
     y + 4.1
   );
@@ -1183,10 +1185,14 @@ export function generatePatientPdfReport(
             indicacion: "",
             dosis: "",
             lineaTratamiento: "",
-            fechaIngresoYMD: null,
-            fechaIngresoDMY: "",
+            fechaActivoYMD: null,
+            fechaActivoDMY: "",
+            fechaGeneradoYMD: null,
+            fechaGeneradoDMY: "",
             fechaBajaYMD: null,
             fechaBajaDMY: "",
+            fechaEstadoYMD: null,
+            sinFechaEstado: false,
             mesesPermanencia: 0,
           },
         ];
@@ -1196,49 +1202,82 @@ export function generatePatientPdfReport(
     sectionHeaderSubtitle: datosSub,
     sectionRightLabel: rightStat,
     rows: analyzedDisplayRows,
-    fontSize: 6.2,
-    headerFontSize: 6.0,
-    lineHeightMm: 2.75,
+    fontSize: 5.9,
+    headerFontSize: 5.7,
+    lineHeightMm: 2.65,
     minRowHeightMm: 5.0,
     columns: [
       {
-        header: "Código Anonimizado",
-        width: 16,
+        header: "Código Anon.",
+        width: 15,
         align: "center",
         getValue: (r) => r.codigoAnonimizado,
         getStyle: () => ({ bold: true }),
       },
       {
         header: "Estado",
-        width: 15,
+        width: 14,
         align: "center",
         getValue: (r) => (r.codigoAnonimizado === "Sin registros" ? "" : r.estado),
         getStyle: (r) => ({
           bold: true,
-          textColor: r.estado === "Activo" ? RGB.emeraldDark : RGB.roseDark,
+          textColor:
+            r.estado === "Activo"
+              ? RGB.emeraldDark
+              : r.estado === "Generado"
+              ? RGB.amberDark
+              : RGB.roseDark,
         }),
       },
-      { header: "PJS", width: 18, getValue: (r) => r.pjs },
-      { header: "Ciudad / Sede", width: 16, getValue: (r) => r.ciudad },
-      { header: "Médico", width: 22, getValue: (r) => r.medico },
-      { header: "Aseguradora", width: 21, getValue: (r) => r.aseguradora },
+      { header: "PJS", width: 17, getValue: (r) => r.pjs },
+      { header: "Ciudad / Sede", width: 15, getValue: (r) => r.ciudad },
+      { header: "Médico", width: 20, getValue: (r) => r.medico },
+      { header: "Aseguradora", width: 19, getValue: (r) => r.aseguradora },
       {
         header: "Sector",
-        width: 12,
+        width: 11,
         align: "center",
         getValue: (r) => (r.codigoAnonimizado === "Sin registros" ? "" : r.sector),
       },
-      { header: "Institución", width: 22, getValue: (r) => r.institucion },
-      { header: "Dispensación", width: 17, getValue: (r) => r.dispensacion },
-      { header: "Distribuidor", width: 17, getValue: (r) => r.distribuidor },
-      { header: "Indicación", width: 20, getValue: (r) => r.indicacion },
-      { header: "Dosis", width: 13, getValue: (r) => r.dosis },
-      { header: "Línea de Tratamiento", width: 17, getValue: (r) => r.lineaTratamiento },
-      { header: "Fecha de Ingreso", width: 15, align: "center", getValue: (r) => r.fechaIngresoDMY },
-      { header: "Fecha de Baja", width: 14, align: "center", getValue: (r) => r.fechaBajaDMY },
+      { header: "Institución", width: 20, getValue: (r) => r.institucion },
+      { header: "Dispensación", width: 16, getValue: (r) => r.dispensacion },
+      { header: "Distribuidor", width: 16, getValue: (r) => r.distribuidor },
+      { header: "Indicación", width: 18, getValue: (r) => r.indicacion },
+      { header: "Dosis", width: 12, getValue: (r) => r.dosis },
+      { header: "Línea Trat.", width: 16, getValue: (r) => r.lineaTratamiento },
       {
-        header: "Meses Permanencia",
-        width: 14,
+        header: "Fecha Activo",
+        width: 15,
+        align: "center",
+        getValue: (r) => r.fechaActivoDMY,
+        getStyle: (r) =>
+          r.fechaActivoDMY === "Sin fecha disponible"
+            ? { italic: true, textColor: RGB.amberDark, fillColor: RGB.amberBg }
+            : {},
+      },
+      {
+        header: "Fecha Generado",
+        width: 15,
+        align: "center",
+        getValue: (r) => r.fechaGeneradoDMY,
+        getStyle: (r) =>
+          r.fechaGeneradoDMY === "Sin fecha disponible"
+            ? { italic: true, textColor: RGB.amberDark, fillColor: RGB.amberBg }
+            : {},
+      },
+      {
+        header: "Fecha Baja",
+        width: 15,
+        align: "center",
+        getValue: (r) => r.fechaBajaDMY,
+        getStyle: (r) =>
+          r.fechaBajaDMY === "Sin fecha disponible"
+            ? { italic: true, textColor: RGB.amberDark, fillColor: RGB.amberBg }
+            : {},
+      },
+      {
+        header: "Meses Perm.",
+        width: 15,
         align: "right",
         getValue: (r) => formatNumber(r.mesesPermanencia),
         getStyle: () => ({ textColor: RGB.formulaText, fillColor: RGB.formulaBg }),
